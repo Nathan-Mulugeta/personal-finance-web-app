@@ -9,6 +9,7 @@ import CssBaseline from '@mui/material/CssBaseline';
 import App from './App.jsx';
 import store, { persistor } from './store';
 import LoadingSpinner from './components/common/LoadingSpinner';
+import SmsSessionBridge from './components/native/SmsSessionBridge';
 import {
   getTheme,
   ColorModeContext,
@@ -53,6 +54,7 @@ function ThemedApp() {
   return (
     <ColorModeContext.Provider value={colorMode}>
       <ThemeProvider theme={theme}>
+        <SmsSessionBridge />
         <CssBaseline />
         <App />
       </ThemeProvider>

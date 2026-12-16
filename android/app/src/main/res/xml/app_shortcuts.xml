@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <shortcut
+        android:shortcutId="quick_text_entry"
+        android:enabled="true"
+        android:icon="@mipmap/ic_launcher"
+        android:shortcutShortLabel="@string/quick_entry_short"
+        android:shortcutLongLabel="@string/quick_entry_long">
+        <intent
+            android:action="com.nathan.personalfinance.action.QUICK_ENTRY"
+            android:targetPackage="com.nathan.personalfinance"
+            android:targetClass="com.nathan.personalfinance.MainActivity" />
+    </shortcut>
+</shortcuts>

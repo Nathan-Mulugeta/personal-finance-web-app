@@ -1,5 +1,5 @@
-import { useState, useRef, useEffect, useMemo } from 'react';
-import { useSelector } from 'react-redux';
+import { useState, useRef, useMemo, useCallback } from 'react';
+import { useDispatch, useSelector } from 'react-redux';
 import {
   Box,
   Button,
@@ -11,25 +11,33 @@ import {
   TextField,
   Typography,
   Alert,
+  Chip,
+  Stack,
   useMediaQuery,
   useTheme,
 } from '@mui/material';
 import SendIcon from '@mui/icons-material/Send';
 import { parseNaturalLanguage, isAIConfigured } from '../../lib/api/aiParsing';
 import { useAutoDismissError } from '../../hooks/useAutoDismissError';
+import { batchCreateTransactions } from '../../store/slices/transactionsSlice';
+import { showNotification } from '../../store/slices/notificationsSlice';
+import { parseQuickTextEntry } from '../../utils/quickTextEntry';
+import { showNativeKeyboard } from '../../lib/native/financeSms';
 
 /**
  * Natural Language Transaction Dialog
  * Allows users to enter transaction descriptions in plain text
  * and have them parsed into structured transactions by AI.
  */
-function NaturalLanguageDialog({ open, onClose, onParsed }) {
+function NaturalLanguageDialog({ open, onClose, onParsed, onTransferParsed }) {
+  const dispatch = useDispatch();
   const theme = useTheme();
   const isMobile = useMediaQuery(theme.breakpoints.down('sm'));
   const inputRef = useRef(null);
 
   // Get categories and settings from Redux
   const { categories } = useSelector((state) => state.categories);
+  const { accounts } = useSelector((state) => state.accounts);
   const { settings } = useSelector((state) => state.settings);
 
   // Get AI API key from settings
@@ -41,6 +49,15 @@ function NaturalLanguageDialog({ open, onClose, onParsed }) {
     return groqSetting?.setting_value || legacySetting?.setting_value || '';
   }, [settings]);
 
+  const defaultAccountId = useMemo(
+    () => settings.find((setting) => setting.setting_key === 'DefaultAccountID')?.setting_value || '',
+    [settings],
+  );
+  const defaultAccountName = useMemo(
+    () => accounts.find((account) => account.account_id === defaultAccountId)?.name || '',
+    [accounts, defaultAccountId],
+  );
+
   // State
   const [text, setText] = useState('');
   const [isProcessing, setIsProcessing] = useState(false);
@@ -49,14 +66,21 @@ function NaturalLanguageDialog({ open, onClose, onParsed }) {
   // Auto-dismiss error after 8 seconds
   useAutoDismissError(setError, error);
 
-  // Focus input on open
-  useEffect(() => {
-    if (open) {
-      setTimeout(() => {
-        inputRef.current?.focus();
-      }, 100);
-    }
+  const focusInput = useCallback(() => {
+    if (!open) return;
+    const input = inputRef.current;
+    if (!input) return;
+    input.focus({ preventScroll: true });
+    window.requestAnimationFrame(() => {
+      input.focus({ preventScroll: true });
+      showNativeKeyboard().catch(() => {});
+    });
   }, [open]);
+
+  const insertExample = (example) => {
+    setText(example);
+    window.requestAnimationFrame(focusInput);
+  };
 
   // Reset state on close
   const handleClose = () => {
@@ -74,15 +98,80 @@ function NaturalLanguageDialog({ open, onClose, onParsed }) {
       return;
     }
 
-    // Check if AI is configured
-    if (!isAIConfigured(aiApiKey)) {
-      setError('AI API key not configured. Please add your API key in Settings.');
-      return;
-    }
-
     try {
       setError(null);
       setIsProcessing(true);
+
+      const parsedEntry = parseQuickTextEntry(
+        text.trim(),
+        accounts,
+        categories,
+        defaultAccountId,
+      );
+
+      if (parsedEntry.kind === 'ambiguous-account') {
+        setError('Use one account per entry, or write a transfer as “from one account to another.”');
+        return;
+      }
+
+      if (parsedEntry.kind === 'error') {
+        setError(parsedEntry.message);
+        return;
+      }
+
+      if (parsedEntry.kind === 'transfer') {
+        if (!onTransferParsed) {
+          setError('The transfer form is unavailable. Please open Add Transfer from Home.');
+          return;
+        }
+        onTransferParsed(parsedEntry.transfer);
+        setText('');
+        onClose();
+        return;
+      }
+
+      if (parsedEntry.kind === 'exact') {
+        if (!parsedEntry.accountId) {
+          setError('Set a default account in Settings or include an account name in the entry.');
+          return;
+        }
+        const selectedAccount = accounts.find(
+          (account) => account.account_id === parsedEntry.accountId,
+        );
+        if (!selectedAccount) {
+          setError('That account is no longer active. Set a default account or specify another.');
+          return;
+        }
+        await dispatch(batchCreateTransactions(parsedEntry.transactions.map((item) => ({
+          accountId: selectedAccount.account_id,
+          categoryId: item.category.category_id,
+          amount: item.amount,
+          currency: selectedAccount.currency,
+          description: '',
+          type: item.category.type,
+          status: 'Cleared',
+          date: new Date().toISOString(),
+        })))).unwrap();
+        dispatch(showNotification({
+          message: `${parsedEntry.transactions.length} transaction${parsedEntry.transactions.length === 1 ? '' : 's'} logged to ${selectedAccount.name}`,
+          severity: 'success',
+        }));
+        setText('');
+        onClose();
+        return;
+      }
+
+      if (!parsedEntry.text.trim()) {
+        setError('Include an amount and what it was for.');
+        return;
+      }
+
+      // Unknown or descriptive entries go through AI and stay reviewable
+      // before save; exact categories above use the no-AI fast path.
+      if (!isAIConfigured(aiApiKey)) {
+        setError('AI API key not configured. Add one in Settings, or use an exact category and amount.');
+        return;
+      }
 
       // Prepare categories for AI
       const activeCategories = categories
@@ -95,15 +184,17 @@ function NaturalLanguageDialog({ open, onClose, onParsed }) {
         }));
 
       // Call AI parsing API
-      const result = await parseNaturalLanguage(text.trim(), activeCategories, aiApiKey);
+      const result = await parseNaturalLanguage(parsedEntry.text, activeCategories, aiApiKey);
 
       if (result.success) {
         // Pass parsed data to parent
         onParsed({
           ...result,
           type: 'text',
+          accountId: parsedEntry.accountId,
         });
-        handleClose();
+        setText('');
+        onClose();
       } else {
         setError(result.error || 'Failed to parse text');
       }
@@ -130,6 +221,7 @@ function NaturalLanguageDialog({ open, onClose, onParsed }) {
       maxWidth="sm"
       fullWidth
       fullScreen={isMobile}
+      TransitionProps={{ onEntered: focusInput }}
       PaperProps={{
         sx: isMobile
           ? {
@@ -140,7 +232,7 @@ function NaturalLanguageDialog({ open, onClose, onParsed }) {
           : {},
       }}
     >
-      <DialogTitle>Add Transactions</DialogTitle>
+      <DialogTitle sx={{ pb: 1 }}>Quick entry</DialogTitle>
 
       <DialogContent>
         {error && (
@@ -149,42 +241,61 @@ function NaturalLanguageDialog({ open, onClose, onParsed }) {
           </Alert>
         )}
 
-        <Box sx={{ py: 1 }}>
-          <Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>
-            Describe your transactions in plain language. For example:
+        <Box sx={{ pt: 0.5, pb: 1 }}>
+          <Typography variant="body2" color="text.secondary" sx={{ mb: 1.5 }}>
+            Log an expense, income, or transfer in plain language. Exact category names save directly; other descriptions open a review first.
           </Typography>
-          
-          <Box
-            sx={{
-              backgroundColor: 'action.hover',
-              borderRadius: 1,
-              p: 1.5,
-              mb: 3,
-            }}
-          >
-            <Typography variant="body2" component="div" sx={{ fontStyle: 'italic' }}>
-              • "Spent $50 on groceries and $15 on coffee"<br />
-              • "Got paid $2000 salary"<br />
-              • "Lunch at restaurant $25, taxi home $10"
-            </Typography>
-          </Box>
+
+          <Chip
+            size="small"
+            color={defaultAccountName ? 'primary' : 'default'}
+            variant={defaultAccountName ? 'filled' : 'outlined'}
+            label={defaultAccountName ? `Default account · ${defaultAccountName}` : 'Add an account name or set a default'}
+            sx={{ mb: 2 }}
+          />
+
+          <Typography variant="caption" color="text.secondary" sx={{ display: 'block', mb: 0.75 }}>
+            Try an example
+          </Typography>
+          <Stack direction="row" spacing={1} useFlexGap flexWrap="wrap" sx={{ mb: 2 }}>
+            {[
+              ['250 food', '250 food'],
+              ['Lunch 250 · CBE', 'Lunch 250 from CBE'],
+              ['CBE → Telebirr', 'Transfer 500 from CBE to Telebirr'],
+            ].map(([label, example]) => (
+              <Chip
+                key={label}
+                size="small"
+                variant="outlined"
+                label={label}
+                onClick={() => insertExample(example)}
+              />
+            ))}
+          </Stack>
 
           <TextField
             inputRef={inputRef}
             fullWidth
             multiline
-            rows={4}
-            placeholder="Enter your transactions..."
+            autoFocus
+            minRows={3}
+            maxRows={5}
+            label="What do you want to log?"
+            placeholder="e.g. 250 food, lunch 300 from CBE, or transfer 500 from CBE to Telebirr"
             value={text}
             onChange={(e) => setText(e.target.value)}
             onKeyDown={handleKeyDown}
             disabled={isProcessing}
             sx={{
+              '& .MuiInputBase-root': { alignItems: 'flex-start' },
               '& .MuiInputBase-input': {
                 fontSize: '1rem',
               },
             }}
           />
+          <Typography variant="caption" color="text.secondary" sx={{ display: 'block', mt: 0.75 }}>
+            Press Enter to continue; use Shift + Enter for a new line.
+          </Typography>
 
           {isProcessing && (
             <Box
@@ -213,7 +324,7 @@ function NaturalLanguageDialog({ open, onClose, onParsed }) {
           disabled={isProcessing || !text.trim()}
           startIcon={isProcessing ? <CircularProgress size={16} color="inherit" /> : <SendIcon />}
         >
-          {isProcessing ? 'Processing...' : 'Parse'}
+          {isProcessing ? 'Processing...' : 'Save or review'}
         </Button>
       </DialogActions>
     </Dialog>

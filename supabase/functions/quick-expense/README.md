@@ -139,6 +139,26 @@ Tasker access: `JSON.parse(http_data).data`
 
 ## POST Endpoint
 
+### Create transfer from an SMS reply
+
+The Android app uses this action when the user replies to a bank SMS notification with `transfer to <account name>`. The SMS provider determines the source account; this endpoint creates the matching transfer legs as one idempotent operation.
+
+```json
+{
+  "action": "createSmsTransfer",
+  "SmsEventID": "24-character-event-hash",
+  "FromAccountID": "ACC_source",
+  "ToAccountID": "ACC_destination",
+  "Amount": 500,
+  "Currency": "ETB",
+  "Date": "2026-12-13T12:00:00.000Z"
+}
+```
+
+This SMS shortcut supports transfers between active accounts with the same currency. Use the in-app transfer form for cross-currency transfers.
+
+---
+
 ### Create Transaction
 
 ```

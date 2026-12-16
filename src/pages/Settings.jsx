@@ -31,6 +31,7 @@ import PageHeader from '../components/common/PageHeader';
 import { usePageRefresh } from '../hooks/usePageRefresh';
 import { persistor } from '../store';
 import RefreshIcon from '@mui/icons-material/Refresh';
+import SmsIntegrationPanel from '../components/native/SmsIntegrationPanel';
 
 function Settings() {
   const dispatch = useDispatch();
@@ -177,6 +178,7 @@ function Settings() {
           </Tooltip>
         }
       />
+      <SmsIntegrationPanel />
 
       {error && <ErrorMessage error={error} />}
 

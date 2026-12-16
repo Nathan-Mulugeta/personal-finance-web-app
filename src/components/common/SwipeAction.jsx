@@ -12,8 +12,9 @@ const THRESHOLD_RATIO = 0.35;
 const REVEAL_RATIO = 0.5;
 // Ignore tiny moves and decide the gesture axis only once it's clearly one way.
 const AXIS_SLOP = 8;
-// How long after a horizontal drag its trailing click may still arrive.
-const TRAILING_CLICK_MS = 400;
+// A touch-generated click follows touchend immediately. Keep the guard short
+// so it can't consume a real tap made just after the swipe.
+const TRAILING_CLICK_MS = 120;
 
 /**
  * Mobile swipe-to-act wrapper for a single row. Swiping a row left past the
@@ -45,6 +46,7 @@ export default function SwipeAction({
   const [dx, setDx] = useState(0);
   const start = useRef(null);
   const axis = useRef(null); // null (undecided) | 'h' | 'v'
+  const latestDx = useRef(0);
   // Sized from the row at gesture start, before dx can move — so the values
   // read while rendering a drag are always the ones this drag began with.
   const geometry = useRef({ threshold: MAX_THRESHOLD, reveal: MAX_REVEAL });
@@ -61,6 +63,7 @@ export default function SwipeAction({
     setDx(0);
     start.current = null;
     axis.current = null;
+    latestDx.current = 0;
   };
 
   const onTouchStart = (e) => {
@@ -68,6 +71,7 @@ export default function SwipeAction({
     const t = e.touches[0];
     start.current = { x: t.clientX, y: t.clientY };
     axis.current = null;
+    latestDx.current = 0;
     const width = e.currentTarget.offsetWidth || 0;
     geometry.current = {
       threshold: Math.min(MAX_THRESHOLD, width * THRESHOLD_RATIO),
@@ -87,16 +91,19 @@ export default function SwipeAction({
     }
     // Only left swipes (ddx < 0) reveal the action; clamp the travel.
     if (axis.current === 'h') {
-      swallowUntil.current = performance.now() + TRAILING_CLICK_MS;
+      latestDx.current = ddx;
       setDx(Math.max(-geometry.current.reveal, Math.min(0, ddx)));
     }
   };
 
   const onTouchEnd = () => {
     if (disabled) return;
-    const armed = axis.current === 'h' && -dx >= geometry.current.threshold;
+    const armed = axis.current === 'h' && -latestDx.current >= geometry.current.threshold;
     reset();
-    if (armed) onSwipe?.();
+    if (armed) {
+      swallowUntil.current = performance.now() + TRAILING_CLICK_MS;
+      onSwipe?.();
+    }
   };
 
   const onClickCapture = (e) => {

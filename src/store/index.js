@@ -14,6 +14,7 @@ import exchangeRatesReducer from './slices/exchangeRatesSlice'
 import appInitReducer from './slices/appInitSlice'
 import syncReducer from './slices/syncSlice'
 import notificationsReducer from './slices/notificationsSlice'
+import reconciliationReducer from './slices/reconciliationSlice'
 import { notificationsMiddleware } from './notificationsMiddleware'
 import '../utils/storageDebug' // Import debug utilities
 
@@ -67,7 +68,7 @@ const persistConfig = {
   key: 'root',
   version: PERSIST_VERSION,
   storage: persistStorage,
-  whitelist: ['accounts', 'categories', 'transactions', 'budgets', 'transfers', 'borrowingsLendings', 'settings', 'exchangeRates', 'appInit', 'sync'],
+  whitelist: ['accounts', 'categories', 'transactions', 'budgets', 'transfers', 'borrowingsLendings', 'settings', 'exchangeRates', 'appInit', 'sync', 'reconciliation'],
   // Coalesce writes to at most once/sec. Without this, every state change
   // (each realtime merge, background fetch, optimistic edit) re-serializes the
   // ENTIRE persisted state — including the whole transactions array — to
@@ -98,6 +99,7 @@ const rootReducer = combineReducers({
   sync: syncReducer,
   // Transient — deliberately absent from the persist whitelist
   notifications: notificationsReducer,
+  reconciliation: reconciliationReducer,
 })
 
 const persistedReducer = persistReducer(persistConfig, rootReducer)

@@ -381,6 +381,25 @@ const transactionsSlice = createSlice({
     filterTransactions: (state, action) => {
       state.activeFilters = action.payload || {};
     },
+    // Android may commit an SMS transaction while this web view is asleep.
+    // Merge the durable local receipt before waiting for a server refresh.
+    upsertNativeSmsTransactions: (state, action) => {
+      const rows = filterRecentlyDeleted(state, action.payload || []);
+      rows.forEach((row) => {
+        const index = state.allTransactions.findIndex(
+          (transaction) => transaction.transaction_id === row.transaction_id,
+        );
+        if (index === -1) state.allTransactions.push(row);
+        else state.allTransactions[index] = { ...state.allTransactions[index], ...row };
+      });
+      state.allTransactions.sort((a, b) => {
+        const dateDiff = new Date(b.date) - new Date(a.date);
+        if (dateDiff !== 0) return dateDiff;
+        if (a.created_at && b.created_at) return new Date(b.created_at) - new Date(a.created_at);
+        return 0;
+      });
+      if (rows.length > 0) state.lastLocalMutation = Date.now();
+    },
   },
   extraReducers: (builder) => {
     builder
@@ -702,7 +721,7 @@ const transactionsSlice = createSlice({
   },
 });
 
-export const { clearError, clearCurrentTransaction, optimisticUpdateTransaction, optimisticDeleteTransaction, removeDeletedTransactions, filterTransactions } =
+export const { clearError, clearCurrentTransaction, optimisticUpdateTransaction, optimisticDeleteTransaction, removeDeletedTransactions, filterTransactions, upsertNativeSmsTransactions } =
   transactionsSlice.actions;
 
 // Selector to get last local mutation timestamp

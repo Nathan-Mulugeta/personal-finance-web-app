@@ -16,6 +16,7 @@ import AuthCallback from './pages/AuthCallback';
 const Home = lazy(() => import('./pages/Home'));
 const Transactions = lazy(() => import('./pages/Transactions'));
 const Accounts = lazy(() => import('./pages/Accounts'));
+const Reconciliation = lazy(() => import('./pages/Reconciliation'));
 const Categories = lazy(() => import('./pages/Categories'));
 const Budgets = lazy(() => import('./pages/Budgets'));
 const BorrowingsLendings = lazy(() => import('./pages/BorrowingsLendings'));
@@ -57,6 +58,14 @@ function App() {
             }
           />
           <Route
+            path="quick-entry"
+            element={
+              <Suspense fallback={<PageSkeleton />}>
+                <Home quickTextEntry />
+              </Suspense>
+            }
+          />
+          <Route
             path="transactions"
             element={
               <Suspense fallback={<PageSkeleton />}>
@@ -69,6 +78,14 @@ function App() {
             element={
               <Suspense fallback={<PageSkeleton />}>
                 <Accounts />
+              </Suspense>
+            }
+          />
+          <Route
+            path="reconciliation"
+            element={
+              <Suspense fallback={<PageSkeleton />}>
+                <Reconciliation />
               </Suspense>
             }
           />

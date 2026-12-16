@@ -1,11 +1,10 @@
 import { useState, useEffect, useRef, lazy, Suspense } from 'react';
-import { Outlet, useNavigate, useLocation } from 'react-router-dom';
+import { Outlet } from 'react-router-dom';
 import { Box, Drawer, useMediaQuery, useTheme } from '@mui/material';
 import Sidebar from './Sidebar';
 import Header from './Header';
 import BottomNav from './BottomNav';
 import AppSnackbar from '../common/AppSnackbar';
-import { useDataRefresh } from '../../hooks/useDataRefresh';
 
 // Lazy: this dialog drags react-hook-form and the zod schemas in with it, and
 // AppLayout is eager, so a static import put all of that in the initial bundle
@@ -21,8 +20,6 @@ const SWIPE_VELOCITY_THRESHOLD = 0.3; // Minimum velocity to trigger swipe
 function AppLayout() {
   const theme = useTheme();
   const isMobile = useMediaQuery(theme.breakpoints.down('md'));
-  const navigate = useNavigate();
-  const location = useLocation();
   const [mobileOpen, setMobileOpen] = useState(false);
   const [quickAddOpen, setQuickAddOpen] = useState(false);
   // Latches on first open. Mounting only when opened keeps the chunk out of
@@ -35,42 +32,25 @@ function AppLayout() {
   const touchStartRef = useRef(null);
   const touchEndRef = useRef(null);
 
-  // Handle data refresh (focus, periodic, reactive)
-  useDataRefresh();
-
-  // Always return to Home when the app is reopened / brought back to the
-  // foreground, so opening the app is a consistent "start at Home" experience
-  useEffect(() => {
-    const handleVisibilityChange = () => {
-      if (
-        document.visibilityState === 'visible' &&
-        location.pathname !== '/home'
-      ) {
-        navigate('/home');
-      }
-    };
-    document.addEventListener('visibilitychange', handleVisibilityChange);
-    return () =>
-      document.removeEventListener('visibilitychange', handleVisibilityChange);
-  }, [navigate, location.pathname]);
-
-  const handleDrawerToggle = () => {
-    setMobileOpen(!mobileOpen);
-  };
+  const handleDrawerToggle = () => setMobileOpen((open) => !open);
+  const handleDrawerClose = () => setMobileOpen(false);
 
   // Swipe gesture handlers
   useEffect(() => {
     if (!isMobile) return;
 
     const handleTouchStart = (e) => {
-      touchStartRef.current = {
+      const point = {
         x: e.touches[0].clientX,
         y: e.touches[0].clientY,
         time: Date.now(),
       };
+      touchStartRef.current = point;
+      touchEndRef.current = point;
     };
 
     const handleTouchMove = (e) => {
+      if (!touchStartRef.current || !e.touches[0]) return;
       touchEndRef.current = {
         x: e.touches[0].clientX,
         y: e.touches[0].clientY,
@@ -79,14 +59,16 @@ function AppLayout() {
     };
 
     const handleTouchEnd = () => {
-      if (!touchStartRef.current || !touchEndRef.current) return;
-
       const start = touchStartRef.current;
       const end = touchEndRef.current;
+      touchStartRef.current = null;
+      touchEndRef.current = null;
+      if (!start || !end) return;
 
       const deltaX = end.x - start.x;
       const deltaY = end.y - start.y;
       const deltaTime = end.time - start.time;
+      if (deltaTime <= 0) return;
       const distance = Math.sqrt(deltaX * deltaX + deltaY * deltaY);
       const velocity = distance / deltaTime;
 
@@ -103,7 +85,9 @@ function AppLayout() {
         setMobileOpen(true);
       }
 
-      // Reset touch refs
+    };
+
+    const handleTouchCancel = () => {
       touchStartRef.current = null;
       touchEndRef.current = null;
     };
@@ -119,6 +103,9 @@ function AppLayout() {
       mainContent.addEventListener('touchend', handleTouchEnd, {
         passive: true,
       });
+      mainContent.addEventListener('touchcancel', handleTouchCancel, {
+        passive: true,
+      });
     }
 
     return () => {
@@ -126,6 +113,7 @@ function AppLayout() {
         mainContent.removeEventListener('touchstart', handleTouchStart);
         mainContent.removeEventListener('touchmove', handleTouchMove);
         mainContent.removeEventListener('touchend', handleTouchEnd);
+        mainContent.removeEventListener('touchcancel', handleTouchCancel);
       }
     };
   }, [isMobile, mobileOpen]);
@@ -140,7 +128,7 @@ function AppLayout() {
         <Drawer
           variant="temporary"
           open={mobileOpen}
-          onClose={handleDrawerToggle}
+          onClose={handleDrawerClose}
           ModalProps={{
             keepMounted: true, // Better open performance on mobile.
           }}
@@ -152,7 +140,7 @@ function AppLayout() {
             },
           }}
         >
-          <Sidebar onClose={handleDrawerToggle} />
+          <Sidebar onClose={handleDrawerClose} />
         </Drawer>
         <Drawer
           variant="permanent"

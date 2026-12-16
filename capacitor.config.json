@@ -1,0 +1,8 @@
+{
+  "appId": "com.nathan.personalfinance",
+  "appName": "Personal Finance",
+  "webDir": "dist",
+  "server": {
+    "androidScheme": "https"
+  }
+}

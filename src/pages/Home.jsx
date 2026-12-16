@@ -6,10 +6,11 @@ import {
   useCallback,
 } from 'react';
 import { useDispatch, useSelector } from 'react-redux';
-import { useNavigate } from 'react-router-dom';
+import { useLocation, useNavigate } from 'react-router-dom';
 import { selectCategoryMap } from '../store/selectors';
 import {
   Button,
+  Alert,
   Box,
   Chip,
   Dialog,
@@ -43,7 +44,7 @@ import AddTransactionDialog from '../components/common/AddTransactionDialog';
 import CategoryTransactionsList from '../components/common/CategoryTransactionsList';
 import BudgetAttentionCue from '../components/common/BudgetAttentionCue';
 import BudgetSearchHint from '../components/common/BudgetSearchHint';
-import { getTransactionsTotalLabel } from '../utils/currencyConversion';
+import { formatCurrency, getTransactionsTotalLabel } from '../utils/currencyConversion';
 import BatchTransactionDialog from '../components/common/BatchTransactionDialog';
 import AddTransferDialog from '../components/common/AddTransferDialog';
 import ReceiptCaptureDialog from '../components/common/ReceiptCaptureDialog';
@@ -60,14 +61,16 @@ import { updateSetting } from '../store/slices/settingsSlice';
 
 const HOME_SHORTCUTS_SETTING_KEY = 'HomeCategoryShortcuts';
 
-function Home({ quickAddExpense = false }) {
+function Home({ quickAddExpense = false, quickTextEntry = false }) {
   const dispatch = useDispatch();
   const navigate = useNavigate();
+  const location = useLocation();
   const [searchQuery, setSearchQuery] = useState('');
   const [addTransactionOpen, setAddTransactionOpen] = useState(false);
   const [addTransactionPrefill, setAddTransactionPrefill] = useState(null);
   const [batchTransactionOpen, setBatchTransactionOpen] = useState(false);
   const [transferDialogOpen, setTransferDialogOpen] = useState(false);
+  const [transferPrefill, setTransferPrefill] = useState(null);
   const [receiptCaptureOpen, setReceiptCaptureOpen] = useState(false);
   const [naturalLanguageOpen, setNaturalLanguageOpen] = useState(false);
   // Overflow menu for the less-used add flows (text entry, batch)
@@ -95,6 +98,13 @@ function Home({ quickAddExpense = false }) {
   const { allTransactions, error } = useSelector((state) => state.transactions);
   const { categories } = useSelector((state) => state.categories);
   const { settings } = useSelector((state) => state.settings);
+  const reconciliationCheck = useSelector((state) => state.reconciliation.lastCheck);
+  const discrepancies = useMemo(
+    () => (reconciliationCheck?.balances || []).filter(
+      (row) => Math.abs(Number(row.difference || 0)) >= 0.01,
+    ),
+    [reconciliationCheck],
+  );
 
   // Memoized O(1) lookup functions from selectors
   const categoryMap = useSelector(selectCategoryMap);
@@ -159,6 +169,16 @@ function Home({ quickAddExpense = false }) {
     }
   }, [quickAddExpense]);
 
+  useEffect(() => {
+    if (quickTextEntry) setNaturalLanguageOpen(true);
+  }, [quickTextEntry, location.key]);
+
+  const handleTransferParsed = useCallback((initialValues) => {
+    setTransferPrefill(initialValues);
+    setNaturalLanguageOpen(false);
+    setTransferDialogOpen(true);
+  }, []);
+
   // Keep the search field focused reliably: on mount (covers navigating to
   // Home, including the app being reopened to Home) and whenever the app is
   // resumed. A freshly-resumed PWA often ignores the first focus() (no user
@@ -168,7 +188,7 @@ function Home({ quickAddExpense = false }) {
   // dialog is open so it doesn't steal focus from a form.
   useEffect(() => {
     const focusSearch = () => {
-      if (quickAddExpense) return;
+      if (quickAddExpense || quickTextEntry) return;
       const input = searchInputRef.current;
       if (!input) return;
       if (document.querySelector('.MuiDialog-root')) return;
@@ -195,7 +215,7 @@ function Home({ quickAddExpense = false }) {
       window.removeEventListener('pageshow', focusWithRetries);
       window.removeEventListener('focus', focusWithRetries);
     };
-  }, [quickAddExpense]);
+  }, [quickAddExpense, quickTextEntry]);
 
   // Live client-side search — no debounce. Filtering the user's own
   // transactions in memory is cheap and the list is capped at pageSize, so
@@ -405,7 +425,10 @@ function Home({ quickAddExpense = false }) {
             <CameraAltIcon sx={{ fontSize: 20 }} />
           </IconButton>
           <IconButton
-            onClick={() => setTransferDialogOpen(true)}
+            onClick={() => {
+              setTransferPrefill(null);
+              setTransferDialogOpen(true);
+            }}
             aria-label="New transfer"
             sx={{
               backgroundColor: 'primary.main',
@@ -461,7 +484,7 @@ function Home({ quickAddExpense = false }) {
               <ListItemIcon>
                 <ChatIcon fontSize="small" />
               </ListItemIcon>
-              <ListItemText>Add with text</ListItemText>
+              <ListItemText>Quick text entry</ListItemText>
             </MenuItem>
             <MenuItem
               onClick={() => {
@@ -477,6 +500,32 @@ function Home({ quickAddExpense = false }) {
           </Menu>
         </Box>
       </Box>
+
+      {reconciliationCheck?.hasDiscrepancy && discrepancies.length > 0 && (
+        <Alert
+          severity="warning"
+          action={(
+            <Button color="inherit" size="small" onClick={() => navigate('/reconciliation')}>
+              Review
+            </Button>
+          )}
+          sx={{ mb: 2 }}
+        >
+          <Stack spacing={0.25}>
+            <Typography variant="subtitle2">Balance discrepancy needs review</Typography>
+            <Typography variant="body2">
+              {discrepancies.map((row) =>
+                `${row.accountName}: ${formatCurrency(Number(row.difference), row.currency || 'ETB')}`
+              ).join(' · ')}
+            </Typography>
+            {reconciliationCheck.checkedAt && (
+              <Typography variant="caption" color="text.secondary">
+                Last checked {new Date(reconciliationCheck.checkedAt).toLocaleString()}
+              </Typography>
+            )}
+          </Stack>
+        </Alert>
+      )}
 
       {error && <ErrorMessage error={error} onClose={() => dispatch(clearError())} />}
 
@@ -497,7 +546,11 @@ function Home({ quickAddExpense = false }) {
       {/* Add Transfer Dialog */}
       <AddTransferDialog
         open={transferDialogOpen}
-        onClose={() => setTransferDialogOpen(false)}
+        onClose={() => {
+          setTransferDialogOpen(false);
+          setTransferPrefill(null);
+        }}
+        initialValues={transferPrefill}
       />
 
       {/* Receipt Capture Dialog */}
@@ -512,6 +565,7 @@ function Home({ quickAddExpense = false }) {
         open={naturalLanguageOpen}
         onClose={() => setNaturalLanguageOpen(false)}
         onParsed={handleAiParsed}
+        onTransferParsed={handleTransferParsed}
       />
 
       {/* AI Transactions Review Modal */}

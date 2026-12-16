@@ -34,7 +34,7 @@ import { selectAccountMap } from '../../store/selectors';
  * Global Add Transfer Dialog component.
  * Used for quickly adding transfers from anywhere in the app.
  */
-function AddTransferDialog({ open, onClose }) {
+function AddTransferDialog({ open, onClose, initialValues = null }) {
   const dispatch = useDispatch();
 
   const { accounts } = useSelector((state) => state.accounts);
@@ -113,14 +113,15 @@ function AddTransferDialog({ open, onClose }) {
   useEffect(() => {
     if (open && !hasInitializedRef.current) {
       hasInitializedRef.current = true;
+      const prefill = initialValues || {};
       reset({
-        fromAccountId: '',
-        toAccountId: '',
-        amount: '',
-        fromAmount: '',
-        toAmount: '',
+        fromAccountId: prefill.fromAccountId || '',
+        toAccountId: prefill.toAccountId || '',
+        amount: prefill.amount ?? '',
+        fromAmount: prefill.fromAmount ?? prefill.amount ?? '',
+        toAmount: prefill.toAmount ?? '',
         categoryId: '',
-        description: '',
+        description: prefill.description || '',
         ratePlatform: '',
         status: 'Cleared',
         date: format(new Date(), 'yyyy-MM-dd'),
@@ -134,7 +135,7 @@ function AddTransferDialog({ open, onClose }) {
     if (!open) {
       hasInitializedRef.current = false;
     }
-  }, [open, reset]);
+  }, [open, reset, initialValues]);
 
   const handleClose = () => {
     setActionError(null);

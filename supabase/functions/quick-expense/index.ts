@@ -9,6 +9,94 @@ function generateId(prefix: string): string {
   return `${prefix}_${timestamp}_${random}`;
 }
 
+function isSmsTransactionId(value: unknown): value is string {
+  return typeof value === 'string' &&
+    /^TXN_SMS_[a-f0-9]{24}_(?:fee|main|ai_\d+|transfer_(?:out|in))$/i.test(value);
+}
+
+async function validateReferences(
+  supabase: any,
+  userId: string,
+  accountIds: string[],
+  categoryIds: string[],
+  rows: any[],
+): Promise<string | null> {
+  const uniqueAccountIds = [...new Set(accountIds.filter(Boolean))];
+  const uniqueCategoryIds = [...new Set(categoryIds.filter(Boolean))];
+  const accountResult = uniqueAccountIds.length
+    ? await supabase.from('accounts')
+      .select('account_id, currency')
+      .eq('user_id', userId)
+      .eq('status', 'Active')
+      .in('account_id', uniqueAccountIds)
+    : { data: [], error: null };
+  if (accountResult.error) return 'Could not validate the selected account';
+  const accounts = new Map((accountResult.data || []).map((account: any) => [account.account_id, account]));
+  for (const accountId of uniqueAccountIds) {
+    if (!accounts.has(accountId)) return 'Account not found or is not active';
+  }
+
+  if (uniqueCategoryIds.length) {
+    const categoryResult = await supabase.from('categories')
+      .select('category_id, parent_category_id')
+      .eq('user_id', userId)
+      .eq('status', 'Active');
+    if (categoryResult.error) return 'Could not validate the selected category';
+    const categories = new Map((categoryResult.data || []).map((category: any) => [category.category_id, category]));
+    const parentIds = new Set((categoryResult.data || [])
+      .map((category: any) => category.parent_category_id)
+      .filter(Boolean));
+    for (const categoryId of uniqueCategoryIds) {
+      if (!categories.has(categoryId)) return 'Category not found or is not active';
+      if (parentIds.has(categoryId)) return 'Choose a subcategory instead of a parent category';
+    }
+  }
+
+  for (const row of rows) {
+    const account = accounts.get(row.account_id);
+    if (account && String(row.currency || '').toUpperCase() !== String(account.currency).toUpperCase()) {
+      return `Currency must match the selected account: ${account.currency}`;
+    }
+  }
+  return null;
+}
+
+async function insertTransactionRows(supabase: any, userId: string, rows: any[]) {
+  if (!rows.length || !rows.every((row) => isSmsTransactionId(row.transaction_id))) {
+    return await supabase.from('transactions').insert(rows).select();
+  }
+
+  const ids = rows.map((row) => row.transaction_id);
+  const findExisting = () => supabase.from('transactions')
+    .select('*')
+    .eq('user_id', userId)
+    .in('transaction_id', ids);
+  const existingResult = await findExisting();
+  if (existingResult.error) return existingResult;
+  const byId = new Map((existingResult.data || []).map((row: any) => [row.transaction_id, row]));
+  const missing = rows.filter((row) => !byId.has(row.transaction_id));
+
+  if (missing.length) {
+    const inserted = await supabase.from('transactions').insert(missing).select();
+    if (inserted.error) {
+      // A WorkManager retry can race with a request whose response was lost.
+      // The SMS-derived primary key turns that retry into the original result.
+      if (inserted.error.code !== '23505') return inserted;
+      const retryResult = await findExisting();
+      if (retryResult.error) return inserted;
+      for (const row of retryResult.data || []) byId.set(row.transaction_id, row);
+      if (rows.some((row) => !byId.has(row.transaction_id))) return inserted;
+    } else {
+      for (const row of inserted.data || []) byId.set(row.transaction_id, row);
+    }
+  }
+
+  return {
+    data: rows.map((row) => byId.get(row.transaction_id)),
+    error: null,
+  };
+}
+
 // AI Prompt Builder
 function buildNaturalLanguagePrompt(text: string, categories: any[]) {
   const categoryList = categories
@@ -98,33 +186,43 @@ Deno.serve(async (req: Request) => {
   }
 
   try {
-    // Validate API key
+    // Accept either the existing Tasker token or a verified Supabase user JWT.
+    // The app uses a user JWT so the native background worker never needs the
+    // long-lived Tasker API secret embedded in its APK.
     const authHeader = req.headers.get('Authorization');
     const expectedKey = Deno.env.get('QUICK_EXPENSE_API_KEY');
-
-    if (!expectedKey) {
-      console.error('QUICK_EXPENSE_API_KEY not configured');
-      return errorResponse('Server configuration error', 500);
-    }
-
     if (!authHeader || !authHeader.startsWith('Bearer ')) {
       return errorResponse('Missing or invalid Authorization header', 401);
     }
 
     const providedKey = authHeader.replace('Bearer ', '');
-    if (providedKey !== expectedKey) {
-      return errorResponse('Invalid API key', 401);
-    }
+    const isTaskerApiKey = Boolean(expectedKey && providedKey === expectedKey);
+    const supabaseUrl = Deno.env.get('SUPABASE_URL')!;
+    const supabaseAnonKey = Deno.env.get('SUPABASE_ANON_KEY');
+    let userId: string = '';
 
-    // Get user ID from environment
-    const userId = Deno.env.get('QUICK_EXPENSE_USER_ID');
-    if (!userId) {
-      console.error('QUICK_EXPENSE_USER_ID not configured');
-      return errorResponse('Server configuration error', 500);
+    if (isTaskerApiKey) {
+      // Backward-compatible path for the user's existing Tasker project.
+      const taskerUserId = Deno.env.get('QUICK_EXPENSE_USER_ID');
+      if (!taskerUserId) {
+        console.error('QUICK_EXPENSE_USER_ID not configured');
+        return errorResponse('Server configuration error', 500);
+      }
+      userId = taskerUserId;
+    } else {
+      if (!supabaseAnonKey) {
+        console.error('SUPABASE_ANON_KEY not configured');
+        return errorResponse('Server configuration error', 500);
+      }
+      const authClient = createClient(supabaseUrl, supabaseAnonKey);
+      const { data: authData, error: authError } = await authClient.auth.getUser(providedKey);
+      if (authError || !authData.user) {
+        return errorResponse('Invalid or expired user session', 401);
+      }
+      userId = authData.user.id;
     }
 
     // Create Supabase client with service role (bypasses RLS)
-    const supabaseUrl = Deno.env.get('SUPABASE_URL')!;
     const supabaseServiceKey = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!;
     const supabase = createClient(supabaseUrl, supabaseServiceKey);
 
@@ -243,6 +341,119 @@ Deno.serve(async (req: Request) => {
     // Check for action-based routing (Tasker format)
     const action = body.action;
 
+    if (action === 'createSmsTransfer') {
+      const {
+        SmsEventID,
+        FromAccountID,
+        ToAccountID,
+        Amount,
+        Currency,
+        Description = '',
+        Date: dateField,
+      } = body;
+
+      if (typeof SmsEventID !== 'string' || !/^[a-f0-9]{24}$/i.test(SmsEventID)) {
+        return errorResponse('SmsEventID is invalid');
+      }
+      if (!FromAccountID || !ToAccountID || FromAccountID === ToAccountID) {
+        return errorResponse('Choose two different accounts for the transfer');
+      }
+      if (!Number.isFinite(Number(Amount)) || Number(Amount) <= 0) {
+        return errorResponse('Amount must be a positive number');
+      }
+      if (typeof Currency !== 'string' || !/^[A-Za-z]{3}$/.test(Currency)) {
+        return errorResponse('Currency must be a 3-letter ISO code');
+      }
+
+      const { data: transferAccounts, error: accountsError } = await supabase
+        .from('accounts')
+        .select('account_id, name, currency')
+        .eq('user_id', userId)
+        .eq('status', 'Active')
+        .in('account_id', [FromAccountID, ToAccountID]);
+
+      if (accountsError) return errorResponse('Could not validate transfer accounts', 500);
+      if (!transferAccounts || transferAccounts.length !== 2) {
+        return errorResponse('One or both transfer accounts are not active');
+      }
+
+      const fromAccount = transferAccounts.find((account: any) => account.account_id === FromAccountID);
+      const toAccount = transferAccounts.find((account: any) => account.account_id === ToAccountID);
+      const currency = Currency.toUpperCase();
+      if (!fromAccount || !toAccount ||
+          String(fromAccount.currency).toUpperCase() !== currency ||
+          String(toAccount.currency).toUpperCase() !== currency) {
+        return errorResponse('SMS transfer replies require both accounts to use the same currency');
+      }
+
+      const transferDate = dateField ? new Date(dateField) : new Date();
+      if (Number.isNaN(transferDate.getTime())) {
+        return errorResponse('Date must be a valid ISO date or timestamp');
+      }
+
+      const transferId = `TRF_SMS_${SmsEventID}`;
+      const outId = `TXN_SMS_${SmsEventID}_transfer_out`;
+      const inId = `TXN_SMS_${SmsEventID}_transfer_in`;
+      const now = new Date().toISOString();
+      const amount = Math.round(Number(Amount) * 100) / 100;
+      const rows = [
+        {
+          transaction_id: outId,
+          user_id: userId,
+          account_id: FromAccountID,
+          category_id: null,
+          date: transferDate.toISOString(),
+          amount,
+          currency,
+          description: Description || `Transfer to ${toAccount.name}`,
+          type: 'Transfer Out',
+          status: 'Cleared',
+          transfer_id: transferId,
+          // transfer_id is enough to pair the legs; leaving the self-FK null
+          // allows both rows to be inserted atomically in one statement.
+          linked_transaction_id: null,
+          entity_name: null,
+          created_at: now,
+        },
+        {
+          transaction_id: inId,
+          user_id: userId,
+          account_id: ToAccountID,
+          category_id: null,
+          date: transferDate.toISOString(),
+          amount,
+          currency,
+          description: Description || `Transfer from ${fromAccount.name}`,
+          type: 'Transfer In',
+          status: 'Cleared',
+          transfer_id: transferId,
+          linked_transaction_id: null,
+          entity_name: null,
+          created_at: now,
+        },
+      ];
+
+      const { data, error } = await insertTransactionRows(supabase, userId, rows);
+      if (error) {
+        console.error('SMS transfer insert error:', error);
+        return errorResponse('Failed to save the transfer', 500);
+      }
+
+      return jsonResponse({
+        success: true,
+        data: {
+          TransferID: transferId,
+          FromAccount: fromAccount.name,
+          ToAccount: toAccount.name,
+          Amount: amount,
+          Currency: currency,
+          Transactions: (data || []).map((transaction: any) => transaction.transaction_id),
+          transactionRows: data || [],
+        },
+        message: `Transfer of ${amount} ${currency} recorded from ${fromAccount.name} to ${toAccount.name}`,
+      });
+    }
+
     if (action === 'createTransaction') {
       // Tasker format with PascalCase fields
       const {
@@ -271,6 +482,23 @@ Deno.serve(async (req: Request) => {
       if (!Currency) {
         return errorResponse('Currency is required');
       }
+      if (typeof Currency !== 'string' || !/^[A-Za-z]{3}$/.test(Currency)) {
+        return errorResponse('Currency must be a 3-letter ISO code');
+      }
+      if (!Number.isFinite(Number(Amount)) || Number(Amount) <= 0) {
+        return errorResponse('Amount must be a positive number');
+      }
+
+      if (!isTaskerApiKey) {
+        const referenceError = await validateReferences(
+          supabase,
+          userId,
+          [AccountID],
+          [CategoryID],
+          [{ account_id: AccountID, currency: Currency }],
+        );
+        if (referenceError) return errorResponse(referenceError, 400);
+      }
 
       // Validate type
       const validTypes = [
@@ -287,7 +515,11 @@ Deno.serve(async (req: Request) => {
       }
 
       // Prepare transaction data
-      const transactionId = generateId('TXN');
+      const suppliedTransactionId = body.TransactionID;
+      if (suppliedTransactionId && !isSmsTransactionId(suppliedTransactionId)) {
+        return errorResponse('TransactionID is invalid');
+      }
+      const transactionId = suppliedTransactionId || generateId('TXN');
       // If date is provided as date-only string (YYYY-MM-DD), add current time
       // Otherwise use the provided datetime or current datetime
       let transactionDate;
@@ -311,6 +543,9 @@ Deno.serve(async (req: Request) => {
       } else {
         transactionDate = new Date();
       }
+      if (Number.isNaN(transactionDate.getTime())) {
+        return errorResponse('Date must be a valid ISO date or timestamp');
+      }
       const now = new Date();
 
       const transactionData = {
@@ -331,11 +566,8 @@ Deno.serve(async (req: Request) => {
       };
 
       // Insert transaction
-      const { data, error } = await supabase
-        .from('transactions')
-        .insert(transactionData)
-        .select()
-        .single();
+      const { data: insertedRows, error } = await insertTransactionRows(supabase, userId, [transactionData]);
+      const data = insertedRows?.[0];
 
       if (error) {
         console.error('Database error:', error);
@@ -349,6 +581,7 @@ Deno.serve(async (req: Request) => {
           TransactionID: data.transaction_id,
           Amount: data.amount,
           Currency: data.currency,
+          transactionRow: data,
         },
         message: `Transaction of ${data.amount} ${data.currency} added successfully`,
       });
@@ -398,6 +631,8 @@ Deno.serve(async (req: Request) => {
 
         if (Amount === undefined || Amount === null) {
           errors.push('Amount is required');
+        } else if (!Number.isFinite(Number(Amount)) || Number(Amount) <= 0) {
+          errors.push('Amount must be a positive number');
         }
         if (!CategoryID) {
           errors.push('CategoryID is required');
@@ -471,6 +706,17 @@ Deno.serve(async (req: Request) => {
         );
       }
 
+      if (!isTaskerApiKey) {
+        const referenceError = await validateReferences(
+          supabase,
+          userId,
+          transactionsToInsert.map((row: any) => row.account_id),
+          transactionsToInsert.map((row: any) => row.category_id),
+          transactionsToInsert,
+        );
+        if (referenceError) return errorResponse(referenceError, 400);
+      }
+
       // Insert all transactions
       const { data, error } = await supabase
         .from('transactions')
@@ -498,11 +744,28 @@ Deno.serve(async (req: Request) => {
     }
 
     if (action === 'parseTextAndCreate') {
-      const { Text, AccountID, Currency } = body;
+      const { Text, AccountID, Currency, Date: dateField } = body;
 
       if (!Text) return errorResponse('Text is required');
       if (!AccountID) return errorResponse('AccountID is required');
       if (!Currency) return errorResponse('Currency is required');
+      if (typeof Currency !== 'string' || !/^[A-Za-z]{3}$/.test(Currency)) {
+        return errorResponse('Currency must be a 3-letter ISO code');
+      }
+      if (body.SmsEventID && !/^[a-f0-9]{24}$/i.test(body.SmsEventID)) {
+        return errorResponse('SmsEventID is invalid');
+      }
+
+      if (!isTaskerApiKey) {
+        const accountError = await validateReferences(
+          supabase,
+          userId,
+          [AccountID],
+          [],
+          [{ account_id: AccountID, currency: Currency }],
+        );
+        if (accountError) return errorResponse(accountError, 400);
+      }
 
       const geminiKey = Deno.env.get('GEMINI_API_KEY');
       if (!geminiKey) {
@@ -576,14 +839,26 @@ Deno.serve(async (req: Request) => {
       // Prepare transactions for insertion
       const transactionsToInsert = [];
       const now = new Date();
+      const transactionDate = dateField ? new Date(dateField) : now;
+      if (Number.isNaN(transactionDate.getTime())) {
+        return errorResponse('Date must be a valid ISO date or timestamp');
+      }
 
       for (const txn of txns) {
+        if (!txn.suggestedCategoryId) {
+          return errorResponse('AI could not match a transaction category', 502);
+        }
+        if (!Number.isFinite(Number(txn.amount)) || Number(txn.amount) <= 0) {
+          return errorResponse('AI returned an invalid transaction amount', 502);
+        }
         transactionsToInsert.push({
-          transaction_id: generateId('TXN'),
+          transaction_id: body.SmsEventID
+            ? `TXN_SMS_${body.SmsEventID}_ai_${transactionsToInsert.length}`
+            : generateId('TXN'),
           user_id: userId,
           account_id: AccountID,
           category_id: txn.suggestedCategoryId,
-          date: now.toISOString(),
+          date: transactionDate.toISOString(),
           amount: Number(txn.amount),
           currency: Currency.toUpperCase(),
           description: txn.description || '',
@@ -596,10 +871,18 @@ Deno.serve(async (req: Request) => {
         });
       }
 
-      const { data, error } = await supabase
-        .from('transactions')
-        .insert(transactionsToInsert)
-        .select();
+      if (!isTaskerApiKey) {
+        const referenceError = await validateReferences(
+          supabase,
+          userId,
+          transactionsToInsert.map((row: any) => row.account_id),
+          transactionsToInsert.map((row: any) => row.category_id),
+          transactionsToInsert,
+        );
+        if (referenceError) return errorResponse(referenceError, 400);
+      }
+
+      const { data, error } = await insertTransactionRows(supabase, userId, transactionsToInsert);
 
       if (error) {
         console.error('Database error:', error);
@@ -633,6 +916,7 @@ Deno.serve(async (req: Request) => {
           inserted: data.length,
           totalAmount: roundedTotal,
           currency,
+          transactionRows: data,
           transactions: data.map((t: any, i: number) => ({
             TransactionID: t.transaction_id,
             Amount: t.amount,
@@ -648,7 +932,7 @@ Deno.serve(async (req: Request) => {
 
     // If no valid action specified, return error
     return errorResponse(
-      'action is required in POST body. Valid actions: "createTransaction", "createTransactionsBatch", "parseTextAndCreate"',
+      'action is required in POST body. Valid actions: "createTransaction", "createTransactionsBatch", "parseTextAndCreate", "createSmsTransfer"',
     );
   } catch (err) {
     console.error('Unexpected error:', err);

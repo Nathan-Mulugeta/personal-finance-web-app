@@ -158,7 +158,7 @@ function AITransactionsReviewModal({
       }
 
       // Set default account
-      setSelectedAccountId(defaultAccountId);
+      setSelectedAccountId(parsedData.accountId || defaultAccountId);
       setError(null);
     }
   }, [open, parsedData, isReceipt, defaultAccountId, prefixMerchant]);
