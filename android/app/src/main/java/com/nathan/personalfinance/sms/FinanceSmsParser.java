@@ -70,6 +70,8 @@ final class FinanceSmsParser {
     private static JSONObject parseCbe(String text) throws Exception {
         Matcher transfer = match(text, "transferred ETB\\s*" + AMOUNT);
         boolean hasTransfer = transfer.find();
+        Matcher debitTransaction = match(text, "debit transaction of ETB\\s*" + AMOUNT);
+        boolean hasDebitTransaction = debitTransaction.find();
         boolean excludedTransaction = Pattern.compile("(?i)credited with ETB|debited with ETB|received ETB").matcher(text).find();
         double service = number(find(text, "(?:S\\.?charge|Service charge)\\s*(?:of\\s*)?ETB\\s*" + AMOUNT));
         double vat = number(find(text, "VAT(?:\\s*\\(\\s*\\d+%\\s*\\))?\\s*(?:of\\s*)?ETB\\s*" + AMOUNT));
@@ -85,9 +87,13 @@ final class FinanceSmsParser {
             double remainder = Math.round((debit - Math.floor(debit / 100.0) * 100.0) * 100.0) / 100.0;
             if (remainder > 0 && remainder < 100) fee = remainder;
         }
-        Matcher merchantMatch = Pattern.compile("\\(([^)]+)\\)").matcher(text);
-        String merchant = merchantMatch.find() ? merchantMatch.group(1).trim() : "";
-        double amount = hasTransfer && !excludedTransaction ? number(transfer.group(1)) : 0;
+        Matcher recipientMatch = Pattern.compile(
+            "(?i)\\bto\\s+account\\s+[^\\s(]+\\s*\\(([^)]+)\\)"
+        ).matcher(text);
+        String merchant = recipientMatch.find() ? recipientMatch.group(1).trim() : "";
+        double amount = hasTransfer && !excludedTransaction
+            ? number(transfer.group(1))
+            : hasDebitTransaction ? number(debitTransaction.group(1)) : 0;
         if (amount <= 0 && fee <= 0) return null;
         JSONObject result = transaction(amount, fee, merchant);
         Matcher receiptUrl = Pattern.compile("https?://[^\\s]+", Pattern.CASE_INSENSITIVE).matcher(text);

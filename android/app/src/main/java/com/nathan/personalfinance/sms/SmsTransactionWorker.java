@@ -263,14 +263,54 @@ public class SmsTransactionWorker extends Worker {
     }
 
     private void refreshSession(JSONObject session) throws Exception {
-        String refreshToken = session.optString("refreshToken");
-        if (refreshToken.isEmpty()) throw new PermanentException("Sign in again to resume SMS logging");
-        JSONObject body = new JSONObject().put("refresh_token", refreshToken);
-        JSONObject refreshed = request(session, "POST",
-            session.optString("supabaseUrl") + "/auth/v1/token?grant_type=refresh_token", body, true);
-        session.put("accessToken", refreshed.getString("access_token"));
-        if (refreshed.has("refresh_token")) session.put("refreshToken", refreshed.getString("refresh_token"));
-        SecureStore.put(getApplicationContext(), SmsQueueStore.SESSION_KEY, session.toString());
+        boolean refreshedSession = false;
+        synchronized (FinanceSmsPlugin.SESSION_LOCK) {
+            JSONObject saved;
+            try {
+                saved = new JSONObject(SecureStore.get(
+                    getApplicationContext(), SmsQueueStore.SESSION_KEY, "{}"
+                ));
+            } catch (Exception error) {
+                throw new PermanentException("Sign in again to resume SMS logging");
+            }
+            String savedRefreshToken = saved.optString("refreshToken", "");
+            if (savedRefreshToken.isEmpty()) {
+                throw new PermanentException("Sign in again to resume SMS logging");
+            }
+
+            // The app may have refreshed this session since this worker started.
+            // Reuse that newer token instead of trying to consume an old refresh token.
+            if (!savedRefreshToken.equals(session.optString("refreshToken", ""))) {
+                copySessionFields(saved, session);
+                return;
+            }
+
+            copySessionFields(saved, session);
+            JSONObject body = new JSONObject().put("refresh_token", savedRefreshToken);
+            JSONObject refreshed = request(session, "POST",
+                session.optString("supabaseUrl") + "/auth/v1/token?grant_type=refresh_token", body, true);
+            session.put("accessToken", refreshed.getString("access_token"));
+            if (refreshed.has("refresh_token")) session.put("refreshToken", refreshed.getString("refresh_token"));
+            long now = System.currentTimeMillis() / 1000L;
+            long expiresAt = refreshed.optLong("expires_at", 0);
+            if (expiresAt <= 0) expiresAt = now + refreshed.optLong("expires_in", 3600);
+            session.put("expiresAt", expiresAt);
+            session.put("updatedAt", System.currentTimeMillis());
+            SecureStore.put(getApplicationContext(), SmsQueueStore.SESSION_KEY, session.toString());
+            refreshedSession = true;
+        }
+        if (refreshedSession) {
+            FinanceSmsPlugin.notifyAuthSessionRefreshed(getApplicationContext(), session);
+        }
+    }
+
+    private static void copySessionFields(JSONObject source, JSONObject target) throws Exception {
+        target.put("supabaseUrl", source.optString("supabaseUrl", ""));
+        target.put("anonKey", source.optString("anonKey", ""));
+        target.put("accessToken", source.optString("accessToken", ""));
+        target.put("refreshToken", source.optString("refreshToken", ""));
+        if (source.has("expiresAt")) target.put("expiresAt", source.optLong("expiresAt"));
+        if (source.has("updatedAt")) target.put("updatedAt", source.optLong("updatedAt"));
     }
 
     private JSONObject request(JSONObject session, String method, String url, JSONObject body) throws Exception {

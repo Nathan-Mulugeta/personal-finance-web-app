@@ -44,6 +44,18 @@ export async function getCompletedSmsTransactions() {
   return Array.isArray(result?.transactions) ? result.transactions : []
 }
 
+export async function getNativeSessionContext() {
+  if (!isAndroidNativeApp()) return null;
+  const result = await FinanceSms.getSessionContext();
+  return result?.session || null;
+}
+
+export async function refreshNativeSessionIfNeeded() {
+  if (!isAndroidNativeApp()) return null;
+  const result = await FinanceSms.refreshSessionIfNeeded();
+  return result?.session || null;
+}
+
 export async function acknowledgeCompletedSmsTransactions(transactionIds) {
   if (!isAndroidNativeApp() || !transactionIds?.length) return
   return FinanceSms.acknowledgeCompletedSmsTransactions({ transactionIds })

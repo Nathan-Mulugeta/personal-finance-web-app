@@ -1,4 +1,6 @@
 import { createClient } from '@supabase/supabase-js'
+import { Capacitor } from '@capacitor/core'
+import { FinanceSms, getNativeSessionContext, refreshNativeSessionIfNeeded } from './native/financeSms'
 
 export const supabaseUrl = import.meta.env.VITE_SUPABASE_URL
 export const supabaseAnonKey = import.meta.env.VITE_SUPABASE_ANON_KEY
@@ -29,12 +31,77 @@ const fetchWithTimeout = (input, init = {}) => {
   return fetch(input, { ...init, signal: AbortSignal.timeout(90000) })
 }
 
+const isAndroidNativeApp = Capacitor.getPlatform() === 'android';
+const AUTH_STORAGE_KEY = (() => {
+  try {
+    const authUrl = new URL(supabaseUrl || 'https://placeholder.supabase.co');
+    return `sb-${authUrl.hostname.split('.')[0]}-auth-token`;
+  } catch {
+    return 'supabase.auth.token';
+  }
+})();
+export const NATIVE_SESSION_SYNC_KEY = 'finance.native.session.synced_at';
+let nativeSessionReconciliation = null;
+
+function readStoredAuthSession() {
+  try {
+    const stored = window.localStorage.getItem(AUTH_STORAGE_KEY);
+    return stored ? JSON.parse(stored) : null;
+  } catch {
+    return null;
+  }
+}
+
+function jwtClaims(token) {
+  try {
+    const payload = token?.split('.')?.[1];
+    if (!payload) return {};
+    const base64 = payload.replace(/-/g, '+').replace(/_/g, '/');
+    const padded = base64.padEnd(Math.ceil(base64.length / 4) * 4, '=');
+    return JSON.parse(atob(padded));
+  } catch {
+    return {};
+  }
+}
+
+function isNewerAuthToken(candidate, current) {
+  const candidateClaims = jwtClaims(candidate);
+  const currentClaims = jwtClaims(current);
+  if (!candidateClaims.exp || !currentClaims.exp) return Boolean(candidate && candidate !== current);
+  return candidateClaims.iat > currentClaims.iat ||
+    (candidateClaims.iat === currentClaims.iat && candidateClaims.exp >= currentClaims.exp && candidate !== current);
+}
+
+async function writeNativeSessionContext(session, context = {}) {
+  if (!session?.access_token || !session?.refresh_token) return;
+  try {
+    const result = await FinanceSms.setSessionContext({
+      supabaseUrl: context.supabaseUrl || supabaseUrl,
+      anonKey: context.anonKey || supabaseAnonKey,
+      accessToken: session.access_token,
+      refreshToken: session.refresh_token,
+      expiresAt: session.expires_at || 0,
+    });
+    if (result?.updatedAt) {
+      window.localStorage.setItem(NATIVE_SESSION_SYNC_KEY, String(result.updatedAt));
+    }
+  } catch {
+    // Native background SMS logging is optional outside the app bridge.
+  }
+}
+
 // Create client - Supabase client can be created even with invalid URLs
 // It will just fail on actual API calls, which we handle gracefully
 export const supabase = createClient(
   supabaseUrl || 'https://placeholder.supabase.co',
   supabaseAnonKey || 'placeholder-anon-key',
   {
+    auth: {
+      autoRefreshToken: !isAndroidNativeApp,
+      persistSession: true,
+      detectSessionInUrl: true,
+      storageKey: AUTH_STORAGE_KEY,
+    },
     global: { fetch: fetchWithTimeout },
   }
 )
@@ -125,6 +192,77 @@ export async function getCurrentSession() {
   const { data: { session }, error } = await supabase.auth.getSession()
   if (error) throw error
   return session
+}
+
+/**
+ * Android refreshes its shared encrypted session natively. Restore the newest
+ * session into the WebView before authenticated routes read the old copy.
+ */
+export async function reconcileNativeWorkerSession(nativeSessionOverride = null) {
+  if (!isAndroidNativeApp) return getCurrentSession();
+  if (nativeSessionReconciliation) {
+    const current = await nativeSessionReconciliation.catch(() => null);
+    return nativeSessionOverride
+      ? reconcileNativeWorkerSession(nativeSessionOverride)
+      : current;
+  }
+
+  nativeSessionReconciliation = (async () => {
+    // On Android, refresh is coordinated through the encrypted native session
+    // so the WebView and SMS worker cannot consume the same refresh token.
+    await supabase.auth.stopAutoRefresh();
+
+    if (!nativeSessionOverride) {
+      try {
+        await refreshNativeSessionIfNeeded();
+      } catch {
+        // Read the last persisted session below; a temporary network failure
+        // must not erase the credentials kept for retrying later.
+      }
+    }
+    // Treat the encrypted store as authoritative. In particular, a delayed
+    // worker broadcast must not restore a session after the user signed out.
+    let nativeSession = null;
+    try {
+      nativeSession = await getNativeSessionContext();
+    } catch {
+      nativeSession = null;
+    }
+
+    const storedSession = readStoredAuthSession();
+    if (nativeSession?.accessToken && nativeSession?.refreshToken) {
+      const nativeClaims = jwtClaims(nativeSession.accessToken);
+      const storedClaims = jwtClaims(storedSession?.access_token);
+      const sameUser = !storedSession || !nativeClaims.sub || !storedClaims.sub || nativeClaims.sub === storedClaims.sub;
+      const syncedAt = Number(window.localStorage.getItem(NATIVE_SESSION_SYNC_KEY) || 0);
+      const nativeUpdatedAt = Number(nativeSession.updatedAt || 0);
+      const nativeTokenExpired = nativeClaims.exp > 0 && nativeClaims.exp <= Date.now() / 1000;
+      const nativeIsNewer = nativeUpdatedAt > syncedAt ||
+        isNewerAuthToken(nativeSession.accessToken, storedSession?.access_token);
+      if (sameUser && nativeIsNewer && !nativeTokenExpired) {
+        try {
+          await supabase.auth.setSession({
+            access_token: nativeSession.accessToken,
+            refresh_token: nativeSession.refreshToken,
+          });
+        } catch {
+          // Keep checking the existing Supabase session if native restore fails.
+        }
+      } else if (storedSession?.access_token && storedSession?.refresh_token) {
+        await writeNativeSessionContext(storedSession, nativeSession);
+      }
+    }
+
+    const { data: { session }, error } = await supabase.auth.getSession();
+    if (error) throw error;
+    return session;
+  })();
+
+  try {
+    return await nativeSessionReconciliation;
+  } finally {
+    nativeSessionReconciliation = null;
+  }
 }
 
 // Listen for auth changes and update cache

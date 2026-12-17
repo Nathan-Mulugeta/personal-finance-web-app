@@ -4,6 +4,7 @@ import {
   useMemo,
   useRef,
   useCallback,
+  useLayoutEffect,
 } from 'react';
 import { useDispatch, useSelector } from 'react-redux';
 import { useLocation, useNavigate } from 'react-router-dom';
@@ -58,6 +59,7 @@ import {
   sortTransactionsByDateDesc,
 } from '../store/slices/transactionsSlice';
 import { updateSetting } from '../store/slices/settingsSlice';
+import { showNativeKeyboard } from '../lib/native/financeSms';
 
 const HOME_SHORTCUTS_SETTING_KEY = 'HomeCategoryShortcuts';
 
@@ -72,7 +74,7 @@ function Home({ quickAddExpense = false, quickTextEntry = false }) {
   const [transferDialogOpen, setTransferDialogOpen] = useState(false);
   const [transferPrefill, setTransferPrefill] = useState(null);
   const [receiptCaptureOpen, setReceiptCaptureOpen] = useState(false);
-  const [naturalLanguageOpen, setNaturalLanguageOpen] = useState(false);
+  const [naturalLanguageOpen, setNaturalLanguageOpen] = useState(quickTextEntry);
   // Overflow menu for the less-used add flows (text entry, batch)
   const [moreAnchor, setMoreAnchor] = useState(null);
   const [aiReviewOpen, setAiReviewOpen] = useState(false);
@@ -169,8 +171,8 @@ function Home({ quickAddExpense = false, quickTextEntry = false }) {
     }
   }, [quickAddExpense]);
 
-  useEffect(() => {
-    if (quickTextEntry) setNaturalLanguageOpen(true);
+  useLayoutEffect(() => {
+    setNaturalLanguageOpen(quickTextEntry);
   }, [quickTextEntry, location.key]);
 
   const handleTransferParsed = useCallback((initialValues) => {
@@ -187,18 +189,21 @@ function Home({ quickAddExpense = false, quickTextEntry = false }) {
   // signal (visibilitychange / pageshow / window focus). Skipped while a
   // dialog is open so it doesn't steal focus from a form.
   useEffect(() => {
-    const focusSearch = () => {
+    const focusSearch = (requestKeyboard = false) => {
       if (quickAddExpense || quickTextEntry) return;
       const input = searchInputRef.current;
       if (!input) return;
       if (document.querySelector('.MuiDialog-root')) return;
       input.focus({ preventScroll: true });
+      if (requestKeyboard) showNativeKeyboard().catch(() => {});
     };
 
     let timers = [];
     const focusWithRetries = () => {
       timers.forEach(clearTimeout);
-      timers = [0, 80, 200, 450].map((d) => setTimeout(focusSearch, d));
+      timers = [0, 80, 200, 450].map((delay, index) =>
+        setTimeout(() => focusSearch(index === 3), delay)
+      );
     };
 
     focusWithRetries();
@@ -271,7 +276,8 @@ function Home({ quickAddExpense = false, quickTextEntry = false }) {
     [searchResults]
   );
 
-  // Recent transactions (5 most recent, excluding deleted/cancelled)
+  // Keep a useful recent window in the home list; its viewport scrolls through
+  // these rows so it can use the space left below the home controls.
   const recentTransactions = useMemo(() => {
     if (!allTransactions || allTransactions.length === 0) {
       return [];
@@ -298,7 +304,7 @@ function Home({ quickAddExpense = false, quickTextEntry = false }) {
           txn.status !== 'Cancelled' &&
           !(new Date(txn.date).getTime() > cutoff)
       )
-    ).slice(0, 5);
+    ).slice(0, 30);
   }, [allTransactions]);
 
   // Get date display with time (Today shows time only, Yesterday shows "Yesterday, time", older dates show "Dec 25, time")
@@ -379,7 +385,17 @@ function Home({ quickAddExpense = false, quickTextEntry = false }) {
 
 
   return (
-    <Box>
+    <Box
+      sx={{
+        display: 'flex',
+        flexDirection: 'column',
+        minHeight: {
+          xs: 'calc(100dvh - 136px)',
+          sm: 'calc(100dvh - 152px)',
+          md: 'calc(100dvh - 112px)',
+        },
+      }}
+    >
       <Box
         sx={{
           display: 'flex',
@@ -563,6 +579,7 @@ function Home({ quickAddExpense = false, quickTextEntry = false }) {
       {/* Natural Language Dialog */}
       <NaturalLanguageDialog
         open={naturalLanguageOpen}
+        quickEntryLaunch={quickTextEntry}
         onClose={() => setNaturalLanguageOpen(false)}
         onParsed={handleAiParsed}
         onTransferParsed={handleTransferParsed}
@@ -732,7 +749,7 @@ function Home({ quickAddExpense = false, quickTextEntry = false }) {
 
       {/* Recent Transactions (shown when not searching) */}
       {!isSearching && (
-        <Box>
+        <Box sx={{ display: 'flex', flexDirection: 'column', flex: 1, minHeight: 0 }}>
           {/* Hidden while the list is in selection mode — the list's own toolbar
               (same height) takes this row's place, so the toggle reads as an
               in-place on/off switch with no jump. */}
@@ -788,7 +805,15 @@ function Home({ quickAddExpense = false, quickTextEntry = false }) {
               subtitle="Add your first transaction to get started"
             />
           ) : (
-            <>
+            <Box
+              sx={{
+                flex: 1,
+                minHeight: 0,
+                overflowY: 'auto',
+                overscrollBehavior: 'contain',
+                WebkitOverflowScrolling: 'touch',
+              }}
+            >
               <CategoryTransactionsList
                 ref={recentSelectRef}
                 transactions={recentTransactions}
@@ -805,7 +830,7 @@ function Home({ quickAddExpense = false, quickTextEntry = false }) {
               >
                 View all transactions
               </Button>
-            </>
+            </Box>
           )}
         </Box>
       )}

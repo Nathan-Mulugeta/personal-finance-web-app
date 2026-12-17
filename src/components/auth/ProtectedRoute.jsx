@@ -2,7 +2,7 @@ import { useEffect, useRef } from 'react'
 import { Navigate } from 'react-router-dom'
 import { useDispatch, useSelector } from 'react-redux'
 import { Box, Button, Typography } from '@mui/material'
-import { supabase, setCachedUser, clearUserCache } from '../../lib/supabase'
+import { supabase, setCachedUser, clearUserCache, reconcileNativeWorkerSession } from '../../lib/supabase'
 import { setUser, setSession, setLoading, setAuthChecked } from '../../store/slices/authSlice'
 import { initializeApp, clearError } from '../../store/slices/appInitSlice'
 import LoadingSpinner from '../common/LoadingSpinner'
@@ -32,18 +32,16 @@ function ProtectedRoute({ children }) {
     const checkUser = async () => {
       dispatch(setLoading(true))
       try {
-        const { data: { session }, error } = await supabase.auth.getSession()
-        if (error) {
-          console.warn('Error checking session:', error.message)
-          dispatch(setLoading(false))
-          dispatch(setAuthChecked(true))
-          return
-        }
+        const session = await reconcileNativeWorkerSession()
         if (session) {
           dispatch(setUser(session.user))
           dispatch(setSession(session))
           // Update user cache
           setCachedUser(session.user)
+        } else {
+          dispatch(setUser(null))
+          dispatch(setSession(null))
+          clearUserCache()
         }
       } catch (error) {
         console.warn('Error in checkUser:', error.message)
@@ -62,13 +60,13 @@ function ProtectedRoute({ children }) {
   useEffect(() => {
     let subscription = null
     try {
-      const { data: { subscription: authSubscription } } = supabase.auth.onAuthStateChange((_event, session) => {
+      const { data: { subscription: authSubscription } } = supabase.auth.onAuthStateChange((event, session) => {
         if (session) {
           dispatch(setUser(session.user))
           dispatch(setSession(session))
           // Update user cache
           setCachedUser(session.user)
-        } else {
+        } else if (event === 'SIGNED_OUT') {
           dispatch(setUser(null))
           dispatch(setSession(null))
           // Clear user cache on logout

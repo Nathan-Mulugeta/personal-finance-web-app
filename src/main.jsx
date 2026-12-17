@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import ReactDOM from 'react-dom/client';
 import { Provider } from 'react-redux';
 import { PersistGate } from 'redux-persist/integration/react';
@@ -10,6 +10,7 @@ import App from './App.jsx';
 import store, { persistor } from './store';
 import LoadingSpinner from './components/common/LoadingSpinner';
 import SmsSessionBridge from './components/native/SmsSessionBridge';
+import { isAndroidNativeApp } from './lib/native/financeSms';
 import {
   getTheme,
   ColorModeContext,
@@ -19,6 +20,8 @@ import {
 import './index.css';
 
 function ThemedApp() {
+  const [nativeLaunchReady, setNativeLaunchReady] = useState(() => !isAndroidNativeApp());
+  const resolveNativeLaunch = useCallback(() => setNativeLaunchReady(true), []);
   const [mode, setMode] = useState(() => {
     const saved = localStorage.getItem(THEME_MODE_STORAGE_KEY);
     return saved === 'light' || saved === 'dark' ? saved : 'system';
@@ -54,9 +57,9 @@ function ThemedApp() {
   return (
     <ColorModeContext.Provider value={colorMode}>
       <ThemeProvider theme={theme}>
-        <SmsSessionBridge />
+        <SmsSessionBridge onLaunchResolved={resolveNativeLaunch} />
         <CssBaseline />
-        <App />
+        {nativeLaunchReady ? <App /> : <LoadingSpinner fullScreen />}
       </ThemeProvider>
     </ColorModeContext.Provider>
   );

@@ -29,7 +29,7 @@ import { showNativeKeyboard } from '../../lib/native/financeSms';
  * Allows users to enter transaction descriptions in plain text
  * and have them parsed into structured transactions by AI.
  */
-function NaturalLanguageDialog({ open, onClose, onParsed, onTransferParsed }) {
+function NaturalLanguageDialog({ open, quickEntryLaunch = false, onClose, onParsed, onTransferParsed }) {
   const dispatch = useDispatch();
   const theme = useTheme();
   const isMobile = useMediaQuery(theme.breakpoints.down('sm'));
@@ -221,7 +221,7 @@ function NaturalLanguageDialog({ open, onClose, onParsed, onTransferParsed }) {
       maxWidth="sm"
       fullWidth
       fullScreen={isMobile}
-      TransitionProps={{ onEntered: focusInput }}
+      TransitionProps={{ timeout: quickEntryLaunch ? 0 : undefined, onEntered: focusInput }}
       PaperProps={{
         sx: isMobile
           ? {
