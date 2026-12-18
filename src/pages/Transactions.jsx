@@ -78,7 +78,6 @@ import {
 import AddTransferDialog from '../components/common/AddTransferDialog';
 import BulkEditTransactionsDialog from '../components/common/BulkEditTransactionsDialog';
 import HeaderActionButton from '../components/common/HeaderActionButton';
-import SwipeAction from '../components/common/SwipeAction';
 import ConfirmDeleteDialog from '../components/common/ConfirmDeleteDialog';
 import RowBudgetBadge from '../components/common/RowBudgetBadge';
 import { useBudgetStatusMap } from '../hooks/useBudgetStatusMap';
@@ -136,10 +135,6 @@ const MobileTransactionRow = memo(function MobileTransactionRow({
   })();
 
   return (
-    <SwipeAction
-      onSwipe={() => onDelete(transaction)}
-      disabled={selectionMode || isBulkDeleting}
-    >
     <Box
       onClick={() => {
         if (selectionMode) {
@@ -303,8 +298,26 @@ const MobileTransactionRow = memo(function MobileTransactionRow({
           </Typography>
         </Box>
       </Box>
+      {!(selectionMode || isBulkDeleting) && (
+        <IconButton
+          size="small"
+          aria-label="Delete transaction"
+          onClick={(event) => {
+            event.stopPropagation();
+            onDelete(transaction);
+          }}
+          sx={{
+            alignSelf: 'center',
+            flexShrink: 0,
+            color: 'text.secondary',
+            p: 0.5,
+            '&:hover': { color: 'google.red' },
+          }}
+        >
+          <DeleteOutlineIcon sx={{ fontSize: 20 }} />
+        </IconButton>
+      )}
     </Box>
-    </SwipeAction>
   );
 });
 
@@ -486,7 +499,7 @@ function Transactions() {
   // Per-row budget badge (F1)
   const showBudgetOnRows = useSelector(selectShowBudgetOnRows);
   const { byCategoryId: budgetByCategoryId } = useBudgetStatusMap();
-  // Single-row delete (swipe on mobile, hover icon on desktop)
+  // Single-row delete (visible button on mobile, hover icon on desktop)
   const [deleteTarget, setDeleteTarget] = useState(null);
   const [isDeleting, setIsDeleting] = useState(false);
   const [deleteError, setDeleteError] = useState(null);
@@ -1984,7 +1997,7 @@ function Transactions() {
         transferCount={selectedTransferCount}
       />
 
-      {/* Single-row delete (swipe on mobile, hover icon on desktop) */}
+      {/* Single-row delete (mobile button, desktop hover icon) */}
       <ConfirmDeleteDialog
         open={!!deleteTarget}
         onClose={() => {
