@@ -14,7 +14,6 @@ import {
   removeDismissal,
   statusSeverity,
 } from '../../utils/budgetDismissals';
-import SwipeAction from './SwipeAction';
 import BudgetStatusInline, {
   BUDGET_OVER_COLOR,
   BUDGET_NEAR_COLOR,
@@ -48,14 +47,7 @@ const HEADER_BAND = 16;
 // this height, centring it on the band lands within half a pixel of the caps'
 // own centre, with no nudge to go stale on a different font.
 const COUNT_SIZE = 13;
-// The revealed strip behind a swiped row. Muting isn't destructive, so it reads
-// as a neutral action rather than the red the delete swipe uses.
-const MUTE_COLOR = 'text.secondary';
-// Rows have to be opaque to cover the strip a swipe reveals behind them, so
-// they carry a background of their own — and it has to be the surface the cue
-// sits on, or the rows read as a lighter panel floating inside the card. The
-// container sets the same value rather than staying transparent, so the two
-// can't disagree wherever the cue is placed.
+// The row and its container use the same surface so they read as one card.
 const CUE_SURFACE = 'background.default';
 
 // sx can look up a palette path for a colour, but not for one it has to fade,
@@ -71,11 +63,11 @@ const paletteColor = (theme, path) =>
  * everything is healthy. Tapping a category opens Reports pre-filtered to it.
  *
  * An alert you've already acted on is noise for the rest of the month — a
- * category paid in one go sits at 90% until the 1st with nothing to decide. Swipe
- * a row (or use the hover icon on desktop) to silence it until next month; the
- * footer keeps count and hands them back. Silencing is per category per month and
- * remembers the severity, so a near-budget alert you waved away still returns if
- * it later goes over.
+ * category paid in one go sits at 90% until the 1st with nothing to decide. Tap
+ * the mute button to silence it until next month; the footer keeps count and
+ * hands alerts back. Silencing is per category per month and remembers the
+ * severity, so a near-budget alert you waved away still returns if it later goes
+ * over.
  */
 function BudgetAttentionCue() {
   const navigate = useNavigate();
@@ -171,70 +163,55 @@ function BudgetAttentionCue() {
     </Box>
   );
 
-  // Name left, badge right — the rhythm the transaction rows below already use.
+  // A direct mute button keeps all Home rows free from swipe touch handlers.
   const itemRow = (item) => (
-    <SwipeAction
+    <Box
       key={item.categoryId}
-      onSwipe={() => dismiss(item)}
-      icon={NotificationsOffOutlinedIcon}
-      color={MUTE_COLOR}
+      onClick={() => openCategory(item.name)}
+      sx={{
+        py: 0.375,
+        cursor: 'pointer',
+        bgcolor: CUE_SURFACE,
+        display: 'flex',
+        alignItems: 'center',
+        justifyContent: 'space-between',
+        gap: 1,
+      }}
     >
-      <Box
-        onClick={() => openCategory(item.name)}
+      <Typography
+        noWrap
         sx={{
-          py: 0.375,
-          cursor: 'pointer',
-          position: 'relative',
-          bgcolor: CUE_SURFACE,
-          display: 'flex',
-          alignItems: 'baseline',
-          justifyContent: 'space-between',
-          gap: 1,
-          '&:hover .cue-mute-btn': { opacity: 1 },
+          fontSize: '0.8125rem',
+          fontWeight: 500,
+          lineHeight: 1.3,
+          minWidth: 0,
+          flex: 1,
         }}
       >
-        <Typography
-          noWrap
-          sx={{
-            fontSize: '0.8125rem',
-            fontWeight: 500,
-            lineHeight: 1.3,
-            minWidth: 0,
-          }}
-        >
-          {item.name}
-        </Typography>
-        <BudgetStatusInline
-          status={item}
-          variant="badge"
-          sx={{ flexShrink: 0 }}
-        />
-        {/* Desktop counterpart to the swipe. Absolutely positioned so it costs
-            the row no width, and only paints on hover. */}
-        <IconButton
-          size="small"
-          className="cue-mute-btn"
-          aria-label={`Hide ${item.name} until next month`}
-          onClick={(e) => {
-            e.stopPropagation();
-            dismiss(item);
-          }}
-          sx={{
-            position: 'absolute',
-            right: -4,
-            top: '50%',
-            transform: 'translateY(-50%)',
-            opacity: 0,
-            transition: 'opacity 0.15s',
-            color: 'text.disabled',
-            bgcolor: CUE_SURFACE,
-            '&:hover': { color: 'text.primary', bgcolor: CUE_SURFACE },
-          }}
-        >
-          <NotificationsOffOutlinedIcon sx={{ fontSize: 16 }} />
-        </IconButton>
-      </Box>
-    </SwipeAction>
+        {item.name}
+      </Typography>
+      <BudgetStatusInline
+        status={item}
+        variant="badge"
+        sx={{ flexShrink: 0 }}
+      />
+      <IconButton
+        size="small"
+        aria-label={`Hide ${item.name} until next month`}
+        onClick={(e) => {
+          e.stopPropagation();
+          dismiss(item);
+        }}
+        sx={{
+          p: 0.5,
+          flexShrink: 0,
+          color: 'text.secondary',
+          '&:hover': { color: 'text.primary' },
+        }}
+      >
+        <NotificationsOffOutlinedIcon sx={{ fontSize: 16 }} />
+      </IconButton>
+    </Box>
   );
 
   const footerLink = (label, onClick) => (

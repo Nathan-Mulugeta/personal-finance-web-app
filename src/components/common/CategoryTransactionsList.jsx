@@ -97,6 +97,8 @@ const dateDisplay = (dateStr) => {
  *   just repeat the same figure down the whole list.
  * @param {React.Ref} ref - exposes `{ enterSelection() }` so a parent-hosted
  *   toggle can start multi-select.
+ * @param {boolean} [enableSwipeActions=true] - use swipe-to-delete on mobile;
+ *   when false, show a direct delete button in each mobile row instead.
  */
 function CategoryTransactionsList(
   {
@@ -105,6 +107,7 @@ function CategoryTransactionsList(
     showSummary = true,
     showRestingHeader = true,
     showBudgetBadge = true,
+    enableSwipeActions = true,
     onSelectionModeChange,
   },
   ref
@@ -545,13 +548,9 @@ function CategoryTransactionsList(
         {visibleTransactions.map((txn) => {
           const isSelected = selectedIds.has(txn.transaction_id);
           const description = txn.description || '';
-          return (
-            <SwipeAction
-              key={txn.transaction_id}
-              onSwipe={() => setDeleteTarget(txn)}
-              disabled={selectionMode}
-            >
+          const row = (
             <Box
+              key={txn.transaction_id}
               onClick={() => handleRowClick(txn)}
               sx={{
                 py: 1,
@@ -681,9 +680,37 @@ function CategoryTransactionsList(
                   </Typography>
                 </Box>
               </Box>
+              {!enableSwipeActions && !selectionMode && (
+                <IconButton
+                  size="small"
+                  aria-label="Delete transaction"
+                  onClick={(event) => {
+                    event.stopPropagation();
+                    setDeleteTarget(txn);
+                  }}
+                  sx={{
+                    alignSelf: 'center',
+                    flexShrink: 0,
+                    color: 'text.secondary',
+                    p: 0.5,
+                    '&:hover': { color: 'error.main' },
+                  }}
+                >
+                  <DeleteOutlineIcon sx={{ fontSize: 20 }} />
+                </IconButton>
+              )}
             </Box>
-            </SwipeAction>
           );
+
+          return enableSwipeActions ? (
+            <SwipeAction
+              key={txn.transaction_id}
+              onSwipe={() => setDeleteTarget(txn)}
+              disabled={selectionMode}
+            >
+              {row}
+            </SwipeAction>
+          ) : row;
         })}
       </Box>
       )}

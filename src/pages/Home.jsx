@@ -735,6 +735,7 @@ function Home({ quickAddExpense = false, quickTextEntry = false }) {
               pageSize={50}
               showSummary={false}
               showRestingHeader={false}
+              enableSwipeActions={false}
               onSelectionModeChange={setSearchSelecting}
             />
           ) : (
@@ -819,6 +820,7 @@ function Home({ quickAddExpense = false, quickTextEntry = false }) {
                 transactions={recentTransactions}
                 showSummary={false}
                 showRestingHeader={false}
+                enableSwipeActions={false}
                 onSelectionModeChange={setRecentSelecting}
               />
               <Button
