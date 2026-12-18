@@ -304,7 +304,7 @@ function Home({ quickAddExpense = false, quickTextEntry = false }) {
           txn.status !== 'Cancelled' &&
           !(new Date(txn.date).getTime() > cutoff)
       )
-    ).slice(0, 30);
+    ).slice(0, 10);
   }, [allTransactions]);
 
   // Get date display with time (Today shows time only, Yesterday shows "Yesterday, time", older dates show "Dec 25, time")
@@ -389,11 +389,12 @@ function Home({ quickAddExpense = false, quickTextEntry = false }) {
       sx={{
         display: 'flex',
         flexDirection: 'column',
-        minHeight: {
+        height: {
           xs: 'calc(100dvh - 136px)',
           sm: 'calc(100dvh - 152px)',
           md: 'calc(100dvh - 112px)',
         },
+        minHeight: 0,
       }}
     >
       <Box
@@ -724,7 +725,17 @@ function Home({ quickAddExpense = false, quickTextEntry = false }) {
           Shown the moment you start typing so recent transactions don't linger
           and read like results. */}
       {isSearching && (
-        <Box>
+        <Box
+          sx={{
+            display: 'flex',
+            flexDirection: 'column',
+            flex: 1,
+            minHeight: 0,
+            overflowY: 'auto',
+            overscrollBehavior: 'contain',
+            WebkitOverflowScrolling: 'touch',
+          }}
+        >
           {/* If the query matches budgeted categories, show their budget status
               here so you can check a budget without opening Reports */}
           <BudgetSearchHint query={normalizedQuery} />
