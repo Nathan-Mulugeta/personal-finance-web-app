@@ -367,6 +367,7 @@ public class FinanceSmsPlugin extends Plugin {
                 );
             }
         }
+        FinanceSmsNotifications.refreshSmsGroupSummary(getContext());
     }
 
     @PluginMethod

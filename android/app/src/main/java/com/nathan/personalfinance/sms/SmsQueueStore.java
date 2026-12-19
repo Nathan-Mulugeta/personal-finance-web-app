@@ -9,6 +9,7 @@ import java.util.List;
 final class SmsQueueStore {
     static final String QUEUE_KEY = "pending_sms_queue";
     static final String SESSION_KEY = "supabase_session";
+    private static final String NOTIFICATION_DISMISSED_KEY = "notificationDismissed";
     private static final Object LOCK = new Object();
 
     private SmsQueueStore() {}
@@ -47,6 +48,7 @@ final class SmsQueueStore {
                     try {
                         item.put("reply", reply);
                         item.put("status", "queued");
+                        item.remove(NOTIFICATION_DISMISSED_KEY);
                         item.remove("notificationError");
                         SecureStore.put(context, QUEUE_KEY, queue.toString());
                     } catch (Exception ignored) {}
@@ -65,6 +67,41 @@ final class SmsQueueStore {
                 if (item != null && !id.equals(item.optString("id"))) kept.put(item);
             }
             SecureStore.put(context, QUEUE_KEY, kept.toString());
+        }
+    }
+
+    static void markNotificationDismissed(Context context, String id) {
+        synchronized (LOCK) {
+            JSONArray queue = read(context);
+            for (int i = 0; i < queue.length(); i++) {
+                JSONObject item = queue.optJSONObject(i);
+                if (item != null && id.equals(item.optString("id"))) {
+                    try {
+                        item.put(NOTIFICATION_DISMISSED_KEY, true);
+                        SecureStore.put(context, QUEUE_KEY, queue.toString());
+                    } catch (Exception ignored) {}
+                    return;
+                }
+            }
+        }
+    }
+
+    static List<String> markPendingNotificationsDismissed(Context context) {
+        synchronized (LOCK) {
+            JSONArray queue = read(context);
+            List<String> dismissedIds = new ArrayList<>();
+            boolean changed = false;
+            for (int i = 0; i < queue.length(); i++) {
+                JSONObject item = queue.optJSONObject(i);
+                if (item == null || !isPendingNotification(item)) continue;
+                try {
+                    item.put(NOTIFICATION_DISMISSED_KEY, true);
+                    dismissedIds.add(item.optString("id"));
+                    changed = true;
+                } catch (Exception ignored) {}
+            }
+            if (changed) SecureStore.put(context, QUEUE_KEY, queue.toString());
+            return dismissedIds;
         }
     }
 
@@ -120,12 +157,20 @@ final class SmsQueueStore {
                     try {
                         item.put("status", "failed");
                         item.put("notificationError", message);
+                        if (!item.optString("reply").trim().isEmpty()) {
+                            item.remove(NOTIFICATION_DISMISSED_KEY);
+                        }
                         SecureStore.put(context, QUEUE_KEY, queue.toString());
                     } catch (Exception ignored) {}
                     return;
                 }
             }
         }
+    }
+
+    static boolean isPendingNotification(JSONObject item) {
+        return item != null && item.optDouble("amount", 0) > 0 &&
+            (item.optString("reply").trim().isEmpty() || "failed".equals(item.optString("status")));
     }
 
     private static JSONArray read(Context context) {

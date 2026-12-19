@@ -20,14 +20,17 @@ import com.nathan.personalfinance.R;
 
 import org.json.JSONObject;
 import org.json.JSONArray;
+import java.util.List;
 
 final class FinanceSmsNotifications {
     static final String CHANNEL_ID = "finance_sms_transactions";
     static final String RECONCILIATION_CHANNEL_ID = "finance_reconciliation_reminders";
     static final String GROUP_KEY = "finance_sms_group";
     static final String ACTION_REPLY = "com.nathan.personalfinance.sms.REPLY";
+    static final String ACTION_DISMISS = "com.nathan.personalfinance.sms.DISMISS";
     static final String ACTION_OPEN_RECONCILIATION = "com.nathan.personalfinance.action.OPEN_RECONCILIATION";
     static final String EXTRA_SMS_ID = "sms_id";
+    static final String EXTRA_DISMISS_ALL = "dismiss_all";
     static final String RESULT_KEY = "finance_category_reply";
     private static final int GROUP_SUMMARY_ID = 701001;
 
@@ -72,6 +75,11 @@ final class FinanceSmsNotifications {
         ensureChannel(context);
         String id = item.optString("id");
         int notificationId = notificationId(id);
+        JSONObject storedItem = SmsQueueStore.get(context, id);
+        if (storedItem != null && storedItem.optBoolean("notificationDismissed", false)) {
+            refreshSmsGroupSummary(context);
+            return;
+        }
         String provider = item.optString("provider", "Bank");
         double amount = item.optDouble("amount", 0);
         String merchant = item.optString("merchant", "").trim();
@@ -105,6 +113,14 @@ final class FinanceSmsNotifications {
             replyPendingIntent
         ).addRemoteInput(remoteInput).setAllowGeneratedReplies(false).build();
 
+        Intent dismissIntent = new Intent(context, SmsReplyReceiver.class)
+            .setAction(ACTION_DISMISS)
+            .putExtra(EXTRA_SMS_ID, id);
+        PendingIntent dismissPendingIntent = PendingIntent.getBroadcast(
+            context, notificationId, dismissIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE
+        );
+
         NotificationCompat.Builder builder = new NotificationCompat.Builder(context, CHANNEL_ID)
             .setSmallIcon(R.mipmap.ic_launcher)
             .setContentTitle(title)
@@ -114,6 +130,7 @@ final class FinanceSmsNotifications {
             .setCategory(NotificationCompat.CATEGORY_MESSAGE)
             .setGroup(GROUP_KEY)
             .setContentIntent(contentIntent)
+            .setDeleteIntent(dismissPendingIntent)
             .setAutoCancel(false)
             .setOnlyAlertOnce(false)
             .addAction(replyAction);
@@ -182,12 +199,18 @@ final class FinanceSmsNotifications {
         refreshSmsGroupSummary(context);
     }
 
-    private static void refreshSmsGroupSummary(Context context) {
+    static void dismissPendingNotifications(Context context) {
+        List<String> ids = SmsQueueStore.markPendingNotificationsDismissed(context);
+        NotificationManagerCompat manager = NotificationManagerCompat.from(context);
+        for (String id : ids) manager.cancel(notificationId(id));
+        refreshSmsGroupSummary(context);
+    }
+
+    static void refreshSmsGroupSummary(Context context) {
         boolean hasVisiblePendingItem = false;
         for (JSONObject item : SmsQueueStore.all(context)) {
-            String reply = item.optString("reply").trim();
-            if (item.optDouble("amount", 0) > 0 &&
-                (reply.isEmpty() || "failed".equals(item.optString("status")))) {
+            if (SmsQueueStore.isPendingNotification(item) &&
+                !item.optBoolean("notificationDismissed", false)) {
                 hasVisiblePendingItem = true;
                 break;
             }
@@ -202,6 +225,13 @@ final class FinanceSmsNotifications {
 
     private static void showGroupSummary(Context context) {
         if (!canNotify(context)) return;
+        Intent dismissIntent = new Intent(context, SmsReplyReceiver.class)
+            .setAction(ACTION_DISMISS)
+            .putExtra(EXTRA_DISMISS_ALL, true);
+        PendingIntent dismissPendingIntent = PendingIntent.getBroadcast(
+            context, GROUP_SUMMARY_ID, dismissIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE
+        );
         NotificationCompat.Builder summary = new NotificationCompat.Builder(context, CHANNEL_ID)
             .setSmallIcon(R.mipmap.ic_launcher)
             .setContentTitle("Finance SMS")
@@ -211,6 +241,7 @@ final class FinanceSmsNotifications {
             .setGroupSummary(true)
             .setGroupAlertBehavior(NotificationCompat.GROUP_ALERT_CHILDREN)
             .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
+            .setDeleteIntent(dismissPendingIntent)
             .setAutoCancel(false);
         NotificationManagerCompat.from(context).notify(GROUP_SUMMARY_ID, summary.build());
     }
