@@ -54,6 +54,14 @@ const ACCOUNT_ROWS = [
 
 const roundMoney = (value) => Math.round((value + Number.EPSILON) * 100) / 100;
 
+const timestampMillis = (value) => {
+  if (typeof value === 'number' && Number.isFinite(value)) return value;
+  const numeric = Number(value);
+  if (value !== '' && Number.isFinite(numeric)) return numeric;
+  const parsed = Date.parse(value || '');
+  return Number.isFinite(parsed) ? parsed : 0;
+};
+
 function parseMoney(value) {
   if (typeof value !== 'string' || !value.trim()) return null;
   const parsed = Number(value.replace(/,/g, '').trim());
@@ -141,7 +149,7 @@ function Reconciliation() {
         if (editedRows.current.has(name)) return;
         const saved = savedRows.get(name);
         const snapshot = snapshots[name];
-        if (snapshot && (!saved || Number(snapshot.receivedAt || 0) > Number(lastCheck?.checkedAt || 0))) {
+        if (snapshot && (!saved || Number(snapshot.receivedAt || 0) > timestampMillis(lastCheck?.checkedAt))) {
           next[name] = String(snapshot.balance);
         } else if (saved && saved.observedBalance != null) {
           next[name] = String(saved.observedBalance);

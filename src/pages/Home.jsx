@@ -12,9 +12,6 @@ import { selectCategoryMap } from '../store/selectors';
 import {
   Button,
   Box,
-  Card,
-  CardActionArea,
-  CardContent,
   Chip,
   Dialog,
   DialogActions,
@@ -30,6 +27,7 @@ import {
   MenuItem,
   Stack,
   TextField,
+  Tooltip,
   Typography,
 } from '@mui/material';
 import SearchIcon from '@mui/icons-material/Search';
@@ -68,6 +66,14 @@ import { showNativeKeyboard } from '../lib/native/financeSms';
 
 const HOME_SHORTCUTS_SETTING_KEY = 'HomeCategoryShortcuts';
 
+const timestampMillis = (value) => {
+  if (typeof value === 'number' && Number.isFinite(value)) return value;
+  const numeric = Number(value);
+  if (value !== '' && Number.isFinite(numeric)) return numeric;
+  const parsed = Date.parse(value || '');
+  return Number.isFinite(parsed) ? parsed : 0;
+};
+
 function Home({ quickAddExpense = false, quickTextEntry = false }) {
   const dispatch = useDispatch();
   const navigate = useNavigate();
@@ -105,31 +111,86 @@ function Home({ quickAddExpense = false, quickTextEntry = false }) {
   const { allTransactions, error } = useSelector((state) => state.transactions);
   const { categories } = useSelector((state) => state.categories);
   const { settings } = useSelector((state) => state.settings);
-  const reconciliationCheck = useSelector((state) => state.reconciliation.lastCheck);
+  const accounts = useSelector((state) => state.accounts.accounts);
+  const { latestBalances, lastCheck: reconciliationCheck } = useSelector(
+    (state) => state.reconciliation,
+  );
+  const reconciliationRows = useMemo(() => {
+    const requiredAccounts = [
+      { name: 'CBE', provider: 'CBE' },
+      { name: 'Telebirr', provider: 'Telebirr' },
+      { name: 'Cash', provider: null },
+    ];
+    const activeAccounts = new Map(
+      (accounts || [])
+        .filter((account) => account.status === 'Active')
+        .map((account) => [account.name.trim().toLowerCase(), account]),
+    );
+    const snapshots = new Map(
+      (latestBalances || []).map((snapshot) => [snapshot.provider, snapshot]),
+    );
+    const savedRows = new Map(
+      (reconciliationCheck?.balances || []).map((row) => [
+        row.accountName?.trim().toLowerCase(),
+        row,
+      ]),
+    );
+    const checkedAt = timestampMillis(reconciliationCheck?.checkedAt);
+
+    return requiredAccounts.map(({ name, provider }) => {
+      const account = activeAccounts.get(name.toLowerCase());
+      const saved = savedRows.get(name.toLowerCase());
+      const snapshot = provider ? snapshots.get(provider) : null;
+      const snapshotAt = Number(snapshot?.receivedAt || 0);
+      const useLatestSnapshot = Boolean(
+        snapshot && (!saved || snapshotAt > checkedAt),
+      );
+      const rawObserved = useLatestSnapshot
+        ? snapshot.balance
+        : saved?.observedBalance;
+      const observed = rawObserved == null || rawObserved === ''
+        ? null
+        : Number(String(rawObserved).replace(/,/g, ''));
+      const ledger = account
+        ? Number(account.current_balance ?? account.opening_balance ?? 0)
+        : null;
+      const hasLiveDifference = Number.isFinite(observed) && observed >= 0 && Number.isFinite(ledger);
+      const savedDifference = saved?.difference == null || saved?.difference === ''
+        ? null
+        : Number(saved.difference);
+      const hasSavedDifference = Number.isFinite(savedDifference);
+      const difference = hasLiveDifference
+        ? Math.round((observed - ledger + Number.EPSILON) * 100) / 100
+        : hasSavedDifference
+          ? savedDifference
+          : null;
+
+      return {
+        name,
+        currency: account?.currency || saved?.currency || 'ETB',
+        difference,
+        isAvailable: hasLiveDifference || hasSavedDifference,
+      };
+    });
+  }, [accounts, latestBalances, reconciliationCheck]);
   const discrepancies = useMemo(
-    () => (reconciliationCheck?.balances || []).filter(
-      (row) => Math.abs(Number(row.difference || 0)) >= 0.01,
+    () => reconciliationRows.filter(
+      (row) => row.difference != null && Math.abs(row.difference) >= 0.01,
     ),
-    [reconciliationCheck],
+    [reconciliationRows],
   );
-  const reconciliationHasDiscrepancy = Boolean(
-    reconciliationCheck?.hasDiscrepancy || discrepancies.length > 0,
-  );
-  const hasCompleteReconciliation = ['CBE', 'Telebirr', 'Cash'].every((name) =>
-    reconciliationCheck?.balances?.some((row) => row.accountName === name),
-  );
-  const reconciliationStatus = reconciliationHasDiscrepancy
+  const reconciliationStatus = discrepancies.length > 0
     ? 'warning'
-    : hasCompleteReconciliation
+    : reconciliationRows.every((row) => row.isAvailable)
       ? 'matched'
       : 'unchecked';
-  const reconciliationCheckedAt = reconciliationCheck?.checkedAt
-    ? new Date(reconciliationCheck.checkedAt)
-    : null;
-  const reconciliationCheckedLabel = reconciliationCheckedAt &&
-    !Number.isNaN(reconciliationCheckedAt.getTime())
-    ? `Last checked ${reconciliationCheckedAt.toLocaleString()}`
-    : '';
+  const reconciliationStatusLabel = reconciliationStatus === 'warning'
+    ? `Balance discrepancy: ${discrepancies.map((row) =>
+      `${row.name} ${formatCurrency(row.difference, row.currency)}`
+    ).join(' · ')}`
+    : reconciliationStatus === 'matched'
+      ? 'CBE, Telebirr, and Cash balances match. Open reconciliation details.'
+      : 'Balance status is incomplete. Open reconciliation to check your accounts.';
 
   // Memoized O(1) lookup functions from selectors
   const categoryMap = useSelector(selectCategoryMap);
@@ -428,15 +489,41 @@ function Home({ quickAddExpense = false, quickTextEntry = false }) {
           mb: { xs: 1.5, sm: 2, md: 3 },
         }}
       >
-        <Typography
-          variant="h4"
-          sx={{
-            fontSize: { xs: '1.25rem', sm: '1.5rem' },
-            fontWeight: 500,
-          }}
-        >
-          Home
-        </Typography>
+        <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.25 }}>
+          <Typography
+            variant="h4"
+            sx={{
+              fontSize: { xs: '1.25rem', sm: '1.5rem' },
+              fontWeight: 500,
+            }}
+          >
+            Home
+          </Typography>
+          <Tooltip title={reconciliationStatusLabel}>
+            <IconButton
+              size="small"
+              aria-label={reconciliationStatusLabel}
+              onClick={() => navigate('/reconciliation')}
+              sx={{
+                width: 32,
+                height: 32,
+                color: reconciliationStatus === 'warning'
+                  ? 'warning.main'
+                  : reconciliationStatus === 'matched'
+                    ? 'success.main'
+                    : 'text.secondary',
+              }}
+            >
+              {reconciliationStatus === 'warning' ? (
+                <ReportProblemOutlinedIcon fontSize="small" />
+              ) : reconciliationStatus === 'matched' ? (
+                <CheckCircleOutlineIcon fontSize="small" />
+              ) : (
+                <AccountBalanceIcon fontSize="small" />
+              )}
+            </IconButton>
+          </Tooltip>
+        </Box>
         <Box sx={{ display: 'flex', gap: 1, alignItems: 'center' }}>
           {/* Less-used flows in an overflow menu — kept to the LEFT of the
               frequent actions so those stay at the edge */}
@@ -540,58 +627,6 @@ function Home({ quickAddExpense = false, quickTextEntry = false }) {
           </Menu>
         </Box>
       </Box>
-
-      <Card
-        variant="outlined"
-        sx={{
-          mb: 2,
-          borderColor: reconciliationStatus === 'warning'
-            ? 'warning.main'
-            : reconciliationStatus === 'matched'
-              ? 'success.light'
-              : 'divider',
-        }}
-      >
-        <CardActionArea onClick={() => navigate('/reconciliation')}>
-          <CardContent sx={{ py: 1.25, px: 1.5, '&:last-child': { pb: 1.25 } }}>
-            <Stack direction="row" spacing={1.25} alignItems="center">
-              {reconciliationStatus === 'warning' ? (
-                <ReportProblemOutlinedIcon color="warning" />
-              ) : reconciliationStatus === 'matched' ? (
-                <CheckCircleOutlineIcon color="success" />
-              ) : (
-                <AccountBalanceIcon color="action" />
-              )}
-              <Box sx={{ flex: 1, minWidth: 0 }}>
-                <Typography variant="subtitle2">
-                  {reconciliationStatus === 'warning'
-                    ? 'Balance discrepancy needs review'
-                    : reconciliationStatus === 'matched'
-                      ? 'Balances matched on the last check'
-                      : 'Check your balances'}
-                </Typography>
-                <Typography variant="body2" color="text.secondary">
-                  {reconciliationStatus === 'warning'
-                    ? discrepancies.length > 0
-                      ? discrepancies.map((row) =>
-                        `${row.accountName}: ${formatCurrency(Number(row.difference), row.currency || 'ETB')}`
-                      ).join(' · ')
-                      : 'Open reconciliation to review the saved check.'
-                    : reconciliationStatus === 'matched'
-                      ? reconciliationCheckedLabel || 'Tap to review your saved balance check.'
-                      : 'No complete check saved yet. Tap to compare CBE, Telebirr, and Cash.'}
-                </Typography>
-                {reconciliationStatus === 'warning' && reconciliationCheckedLabel && (
-                  <Typography variant="caption" color="text.secondary">
-                    {reconciliationCheckedLabel}
-                  </Typography>
-                )}
-              </Box>
-              <ArrowForwardIcon sx={{ color: 'text.secondary', flexShrink: 0 }} />
-            </Stack>
-          </CardContent>
-        </CardActionArea>
-      </Card>
 
       {error && <ErrorMessage error={error} onClose={() => dispatch(clearError())} />}
 
