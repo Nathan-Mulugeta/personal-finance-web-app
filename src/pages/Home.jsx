@@ -11,8 +11,10 @@ import { useLocation, useNavigate } from 'react-router-dom';
 import { selectCategoryMap } from '../store/selectors';
 import {
   Button,
-  Alert,
   Box,
+  Card,
+  CardActionArea,
+  CardContent,
   Chip,
   Dialog,
   DialogActions,
@@ -41,6 +43,9 @@ import CameraAltIcon from '@mui/icons-material/CameraAlt';
 import ChatIcon from '@mui/icons-material/Chat';
 import MoreVertIcon from '@mui/icons-material/MoreVert';
 import ArrowForwardIcon from '@mui/icons-material/ArrowForward';
+import AccountBalanceIcon from '@mui/icons-material/AccountBalance';
+import CheckCircleOutlineIcon from '@mui/icons-material/CheckCircleOutline';
+import ReportProblemOutlinedIcon from '@mui/icons-material/ReportProblemOutlined';
 import AddTransactionDialog from '../components/common/AddTransactionDialog';
 import CategoryTransactionsList from '../components/common/CategoryTransactionsList';
 import BudgetAttentionCue from '../components/common/BudgetAttentionCue';
@@ -107,6 +112,24 @@ function Home({ quickAddExpense = false, quickTextEntry = false }) {
     ),
     [reconciliationCheck],
   );
+  const reconciliationHasDiscrepancy = Boolean(
+    reconciliationCheck?.hasDiscrepancy || discrepancies.length > 0,
+  );
+  const hasCompleteReconciliation = ['CBE', 'Telebirr', 'Cash'].every((name) =>
+    reconciliationCheck?.balances?.some((row) => row.accountName === name),
+  );
+  const reconciliationStatus = reconciliationHasDiscrepancy
+    ? 'warning'
+    : hasCompleteReconciliation
+      ? 'matched'
+      : 'unchecked';
+  const reconciliationCheckedAt = reconciliationCheck?.checkedAt
+    ? new Date(reconciliationCheck.checkedAt)
+    : null;
+  const reconciliationCheckedLabel = reconciliationCheckedAt &&
+    !Number.isNaN(reconciliationCheckedAt.getTime())
+    ? `Last checked ${reconciliationCheckedAt.toLocaleString()}`
+    : '';
 
   // Memoized O(1) lookup functions from selectors
   const categoryMap = useSelector(selectCategoryMap);
@@ -518,31 +541,57 @@ function Home({ quickAddExpense = false, quickTextEntry = false }) {
         </Box>
       </Box>
 
-      {reconciliationCheck?.hasDiscrepancy && discrepancies.length > 0 && (
-        <Alert
-          severity="warning"
-          action={(
-            <Button color="inherit" size="small" onClick={() => navigate('/reconciliation')}>
-              Review
-            </Button>
-          )}
-          sx={{ mb: 2 }}
-        >
-          <Stack spacing={0.25}>
-            <Typography variant="subtitle2">Balance discrepancy needs review</Typography>
-            <Typography variant="body2">
-              {discrepancies.map((row) =>
-                `${row.accountName}: ${formatCurrency(Number(row.difference), row.currency || 'ETB')}`
-              ).join(' · ')}
-            </Typography>
-            {reconciliationCheck.checkedAt && (
-              <Typography variant="caption" color="text.secondary">
-                Last checked {new Date(reconciliationCheck.checkedAt).toLocaleString()}
-              </Typography>
-            )}
-          </Stack>
-        </Alert>
-      )}
+      <Card
+        variant="outlined"
+        sx={{
+          mb: 2,
+          borderColor: reconciliationStatus === 'warning'
+            ? 'warning.main'
+            : reconciliationStatus === 'matched'
+              ? 'success.light'
+              : 'divider',
+        }}
+      >
+        <CardActionArea onClick={() => navigate('/reconciliation')}>
+          <CardContent sx={{ py: 1.25, px: 1.5, '&:last-child': { pb: 1.25 } }}>
+            <Stack direction="row" spacing={1.25} alignItems="center">
+              {reconciliationStatus === 'warning' ? (
+                <ReportProblemOutlinedIcon color="warning" />
+              ) : reconciliationStatus === 'matched' ? (
+                <CheckCircleOutlineIcon color="success" />
+              ) : (
+                <AccountBalanceIcon color="action" />
+              )}
+              <Box sx={{ flex: 1, minWidth: 0 }}>
+                <Typography variant="subtitle2">
+                  {reconciliationStatus === 'warning'
+                    ? 'Balance discrepancy needs review'
+                    : reconciliationStatus === 'matched'
+                      ? 'Balances matched on the last check'
+                      : 'Check your balances'}
+                </Typography>
+                <Typography variant="body2" color="text.secondary">
+                  {reconciliationStatus === 'warning'
+                    ? discrepancies.length > 0
+                      ? discrepancies.map((row) =>
+                        `${row.accountName}: ${formatCurrency(Number(row.difference), row.currency || 'ETB')}`
+                      ).join(' · ')
+                      : 'Open reconciliation to review the saved check.'
+                    : reconciliationStatus === 'matched'
+                      ? reconciliationCheckedLabel || 'Tap to review your saved balance check.'
+                      : 'No complete check saved yet. Tap to compare CBE, Telebirr, and Cash.'}
+                </Typography>
+                {reconciliationStatus === 'warning' && reconciliationCheckedLabel && (
+                  <Typography variant="caption" color="text.secondary">
+                    {reconciliationCheckedLabel}
+                  </Typography>
+                )}
+              </Box>
+              <ArrowForwardIcon sx={{ color: 'text.secondary', flexShrink: 0 }} />
+            </Stack>
+          </CardContent>
+        </CardActionArea>
+      </Card>
 
       {error && <ErrorMessage error={error} onClose={() => dispatch(clearError())} />}
 
