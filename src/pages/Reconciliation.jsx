@@ -352,7 +352,7 @@ function Reconciliation() {
       />
 
       <Typography color="text.secondary" sx={{ mb: 2.5 }}>
-        Compare each account with Finance, then save the check. Any difference will appear on Home and trigger one reminder each day at 8 PM until a later check balances it. SMS balances are the latest figures received on this phone; check their timestamps before recording an adjustment.
+        Compare each account with Finance, then save the check. Any difference will appear on Home and trigger one reminder each day around 10 PM until a later check balances it. SMS balances are the latest figures received on this phone; check their timestamps before recording an adjustment.
       </Typography>
 
       {error && <Alert severity="error" sx={{ mb: 2 }}>{error}</Alert>}

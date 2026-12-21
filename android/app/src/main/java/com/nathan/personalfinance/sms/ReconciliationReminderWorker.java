@@ -6,7 +6,6 @@ import androidx.annotation.NonNull;
 import androidx.work.Worker;
 import androidx.work.WorkerParameters;
 
-import org.json.JSONArray;
 import org.json.JSONObject;
 
 import java.text.SimpleDateFormat;
@@ -24,8 +23,8 @@ public class ReconciliationReminderWorker extends Worker {
         Context context = getApplicationContext();
         JSONObject state = BalanceSnapshotStore.reconciliationState(context);
         JSONObject check = state.optJSONObject("lastCheck");
-        if (check == null || !hasDiscrepancy(check)) {
-            ReconciliationReminderScheduler.scheduleNext(context, true);
+        if (!ReconciliationReminderScheduler.hasDiscrepancy(check)) {
+            ReconciliationReminderScheduler.cancel(context);
             return Result.success();
         }
 
@@ -39,15 +38,5 @@ public class ReconciliationReminderWorker extends Worker {
         BalanceSnapshotStore.markReminderSent(context, today);
         ReconciliationReminderScheduler.scheduleNext(context, true);
         return Result.success();
-    }
-
-    private boolean hasDiscrepancy(JSONObject check) {
-        JSONArray balances = check.optJSONArray("balances");
-        if (balances == null) return false;
-        for (int i = 0; i < balances.length(); i++) {
-            JSONObject row = balances.optJSONObject(i);
-            if (row != null && Math.abs(row.optDouble("difference", 0)) >= 0.01) return true;
-        }
-        return false;
     }
 }

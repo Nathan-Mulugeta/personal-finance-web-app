@@ -361,7 +361,10 @@ public class FinanceSmsPlugin extends Plugin {
         }
         JSObject result = new JSObject();
         JSONObject savedState = BalanceSnapshotStore.saveReconciliationCheck(getContext(), lastCheck);
-        if (!lastCheck.optBoolean("hasDiscrepancy", false)) {
+        if (ReconciliationReminderScheduler.hasDiscrepancy(lastCheck)) {
+            ReconciliationReminderScheduler.scheduleNext(getContext());
+        } else {
+            ReconciliationReminderScheduler.cancel(getContext());
             FinanceSmsNotifications.cancelReconciliationReminder(getContext());
         }
         result.put("state", savedState);
@@ -399,7 +402,12 @@ public class FinanceSmsPlugin extends Plugin {
     }
 
     private void postPendingNotifications() {
-        ReconciliationReminderScheduler.scheduleNext(getContext());
+        JSONObject lastCheck = BalanceSnapshotStore.reconciliationState(getContext()).optJSONObject("lastCheck");
+        if (ReconciliationReminderScheduler.hasDiscrepancy(lastCheck)) {
+            ReconciliationReminderScheduler.scheduleNext(getContext());
+        } else {
+            ReconciliationReminderScheduler.cancel(getContext());
+        }
         for (JSONObject item : SmsQueueStore.all(getContext())) {
             if (SmsQueueStore.isPendingNotification(item)) {
                 FinanceSmsNotifications.showPending(
