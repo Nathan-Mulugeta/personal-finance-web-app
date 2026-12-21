@@ -30,6 +30,9 @@ final class FinanceSmsNotifications {
     static final String ACTION_DISMISS = "com.nathan.personalfinance.sms.DISMISS";
     static final String ACTION_OPEN_RECONCILIATION = "com.nathan.personalfinance.action.OPEN_RECONCILIATION";
     static final String EXTRA_SMS_ID = "sms_id";
+    static final String EXTRA_MERCHANT = "merchant";
+    static final String EXTRA_PROVIDER = "provider";
+    static final String EXTRA_SMS_TEXT = "sms_text";
     static final String EXTRA_DISMISS_ALL = "dismiss_all";
     static final String RESULT_KEY = "finance_category_reply";
     private static final int GROUP_SUMMARY_ID = 701001;
@@ -134,6 +137,20 @@ final class FinanceSmsNotifications {
             .setAutoCancel(false)
             .setOnlyAlertOnce(false)
             .addAction(replyAction);
+        if ("purchase".equals(item.optString("transactionKind"))) {
+            Intent addRuleIntent = new Intent(context, MainActivity.class)
+                .setAction(FinanceSmsPlugin.ACTION_ADD_MERCHANT_RULE)
+                .addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP | Intent.FLAG_ACTIVITY_SINGLE_TOP)
+                .putExtra(EXTRA_SMS_ID, id)
+                .putExtra(EXTRA_MERCHANT, merchant)
+                .putExtra(EXTRA_PROVIDER, provider)
+                .putExtra(EXTRA_SMS_TEXT, item.optString("body", ""));
+            PendingIntent addRulePendingIntent = PendingIntent.getActivity(
+                context, notificationId, addRuleIntent,
+                PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE
+            );
+            builder.addAction(android.R.drawable.ic_menu_manage, "Add merchant rule", addRulePendingIntent);
+        }
         NotificationManagerCompat.from(context).notify(notificationId, builder.build());
         refreshSmsGroupSummary(context);
     }

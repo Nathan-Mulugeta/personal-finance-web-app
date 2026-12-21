@@ -1,14 +1,16 @@
 import { useEffect } from 'react';
-import { useDispatch } from 'react-redux';
+import { useDispatch, useSelector } from 'react-redux';
 import { useNavigate } from 'react-router-dom';
 import {
   FinanceSms,
+  ADD_MERCHANT_RULE_ACTION,
   acknowledgeCompletedSmsTransactions,
   getCompletedSmsTransactions,
   getDeviceReconciliationState,
   getLatestBankBalances,
   isAndroidNativeApp,
   resurfacePendingSmsNotifications,
+  setNativeMerchantCategoryRules,
 } from '../../lib/native/financeSms';
 import {
   NATIVE_SESSION_SYNC_KEY,
@@ -20,11 +22,24 @@ import {
 import { setDeviceReconciliationState } from '../../store/slices/reconciliationSlice';
 import { upsertNativeSmsTransactions } from '../../store/slices/transactionsSlice';
 import { persistor } from '../../store';
+import {
+  parseSmsMerchantRules,
+  SMS_MERCHANT_RULES_SETTING_KEY,
+} from '../../utils/smsMerchantRules';
 
 /** Keep the Android background worker's encrypted session current. */
 export default function SmsSessionBridge({ onLaunchResolved }) {
   const navigate = useNavigate();
   const dispatch = useDispatch();
+  const { settings, isInitialized: settingsInitialized } = useSelector((state) => state.settings);
+  const sessionUserId = useSelector((state) => state.auth.user?.id || '');
+  const merchantRulesSetting = settings.find(
+    (setting) => setting.setting_key === SMS_MERCHANT_RULES_SETTING_KEY,
+  );
+  const merchantRulesValue = merchantRulesSetting &&
+    (!merchantRulesSetting.user_id || merchantRulesSetting.user_id === sessionUserId)
+    ? merchantRulesSetting.setting_value || ''
+    : '';
 
   useEffect(() => {
     if (!isAndroidNativeApp()) return undefined;
@@ -32,11 +47,23 @@ export default function SmsSessionBridge({ onLaunchResolved }) {
     let disposed = false;
     let shortcutListener;
     let reconciliationListener;
+    let merchantRuleListener;
     let savedTransactionsListener;
     let authSessionListener;
     let signedOutInProcess = false;
     const openQuickEntry = () => navigate(`/quick-entry?open=${Date.now()}`);
     const openReconciliation = () => navigate(`/reconciliation?open=${Date.now()}`);
+    const openMerchantRule = (request) => navigate('/settings', {
+      state: {
+        smsMerchantRule: {
+          smsId: request?.smsId || '',
+          merchant: request?.merchant || '',
+          provider: request?.provider || 'Any',
+          smsText: request?.smsText || '',
+          requestId: Date.now(),
+        },
+      },
+    });
     const loadDeviceState = async () => {
       try {
         const [latestBalances, state] = await Promise.all([
@@ -85,6 +112,11 @@ export default function SmsSessionBridge({ onLaunchResolved }) {
           reconciliationListener.remove();
           return;
         }
+        merchantRuleListener = await FinanceSms.addListener('addMerchantRuleRequested', openMerchantRule);
+        if (disposed) {
+          merchantRuleListener.remove();
+          return;
+        }
         savedTransactionsListener = await FinanceSms.addListener(
           'smsTransactionsSaved',
           (event) => cacheCompletedTransactions(event?.transactions),
@@ -105,6 +137,7 @@ export default function SmsSessionBridge({ onLaunchResolved }) {
         if (disposed) return;
         if (launch?.action === 'com.nathan.personalfinance.action.QUICK_ENTRY') openQuickEntry();
         if (launch?.action === 'com.nathan.personalfinance.action.OPEN_RECONCILIATION') openReconciliation();
+        if (launch?.action === ADD_MERCHANT_RULE_ACTION) openMerchantRule(launch);
         onLaunchResolved?.();
         await loadCompletedTransactions();
       } catch {
@@ -118,6 +151,7 @@ export default function SmsSessionBridge({ onLaunchResolved }) {
         if (event === 'SIGNED_OUT') {
           try {
             await FinanceSms.clearSessionContext();
+            await setNativeMerchantCategoryRules([]);
             window.localStorage.removeItem(NATIVE_SESSION_SYNC_KEY);
           } catch {}
         }
@@ -176,6 +210,7 @@ export default function SmsSessionBridge({ onLaunchResolved }) {
       disposed = true;
       shortcutListener?.remove();
       reconciliationListener?.remove();
+      merchantRuleListener?.remove();
       savedTransactionsListener?.remove();
       authSessionListener?.remove();
       window.clearInterval(devicePoll);
@@ -187,6 +222,13 @@ export default function SmsSessionBridge({ onLaunchResolved }) {
       data.subscription.unsubscribe();
     };
   }, [dispatch, navigate, onLaunchResolved]);
+
+  useEffect(() => {
+    if (!isAndroidNativeApp() || !settingsInitialized || !sessionUserId) return;
+    setNativeMerchantCategoryRules(parseSmsMerchantRules(merchantRulesValue)).catch(() => {
+      console.warn('Could not sync SMS merchant rules to this phone');
+    });
+  }, [merchantRulesValue, sessionUserId, settingsInitialized]);
 
   return null;
 }

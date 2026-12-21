@@ -64,7 +64,7 @@ final class FinanceSmsParser {
             }
         }
         if (amount <= 0 && fee <= 0) return null;
-        return transaction(amount, fee, merchant);
+        return transaction(amount, fee, merchant, isTransfer ? "transfer" : isPaid ? "purchase" : "unknown");
     }
 
     private static JSONObject parseCbe(String text) throws Exception {
@@ -82,6 +82,9 @@ final class FinanceSmsParser {
         double fee = service + vat + disaster;
         boolean atmWithdrawal = Pattern.compile("(?i)debited with ETB[\\d.,\\s]*including Service charge").matcher(text).find()
             && Pattern.compile("(?i)shorturl\\.at").matcher(text).find();
+        boolean cashWithdrawal = atmWithdrawal || Pattern.compile(
+            "(?i)\\b(?:ATM|cash withdrawal|withdrawn cash)\\b"
+        ).matcher(text).find();
         if (atmWithdrawal && fee == 0) {
             double debit = number(find(text, "debited with ETB\\s*" + AMOUNT));
             double remainder = Math.round((debit - Math.floor(debit / 100.0) * 100.0) * 100.0) / 100.0;
@@ -90,12 +93,16 @@ final class FinanceSmsParser {
         Matcher recipientMatch = Pattern.compile(
             "(?i)\\bto\\s+account\\s+[^\\s(]+\\s*\\(([^)]+)\\)"
         ).matcher(text);
-        String merchant = recipientMatch.find() ? recipientMatch.group(1).trim() : "";
+        String merchant = recipientMatch.find() ? recipientMatch.group(1).trim() : extractPurchaseMerchant(text);
         double amount = hasTransfer && !excludedTransaction
             ? number(transfer.group(1))
             : hasDebitTransaction ? number(debitTransaction.group(1)) : 0;
         if (amount <= 0 && fee <= 0) return null;
-        JSONObject result = transaction(amount, fee, merchant);
+        String transactionKind = hasTransfer && !excludedTransaction
+            ? "transfer"
+            : cashWithdrawal ? "cash_withdrawal"
+                : hasDebitTransaction ? "purchase" : "unknown";
+        JSONObject result = transaction(amount, fee, merchant, transactionKind);
         Matcher receiptUrl = Pattern.compile("https?://[^\\s]+", Pattern.CASE_INSENSITIVE).matcher(text);
         if (receiptUrl.find()) {
             String[] parts = receiptUrl.group().split("/");
@@ -105,7 +112,23 @@ final class FinanceSmsParser {
         return result;
     }
 
-    private static JSONObject transaction(double amount, double fee, String merchant) throws Exception {
+    private static String extractPurchaseMerchant(String text) {
+        Matcher labelled = Pattern.compile(
+            "(?i)\\b(?:merchant(?:\\s+name)?|payee|store\\s+name)\\s*[:=\\-]\\s*([^\\r\\n.]+)"
+        ).matcher(text);
+        if (labelled.find()) return cleanMerchant(labelled.group(1));
+
+        Matcher paidTo = Pattern.compile(
+            "(?i)\\bpaid\\s+to\\s+(.+?)(?=\\s+(?:on\\s+your\\s+account|from\\s+account|service\\s+charge|VAT|your\\s+current\\s+balance)\\b|[.;]|$)"
+        ).matcher(text);
+        return paidTo.find() ? cleanMerchant(paidTo.group(1)) : "";
+    }
+
+    private static String cleanMerchant(String value) {
+        return value == null ? "" : value.trim().replaceAll("^[\\s:=-]+|[\\s:=-]+$", "");
+    }
+
+    private static JSONObject transaction(double amount, double fee, String merchant, String transactionKind) throws Exception {
         JSONObject result = new JSONObject();
         // Tasker records the transfer amount and service fee as two transactions.
         result.put("amount", round(amount));
@@ -114,6 +137,7 @@ final class FinanceSmsParser {
         result.put("feeAmount", round(fee));
         result.put("merchant", merchant == null ? "" : merchant);
         result.put("description", merchant == null ? "" : merchant);
+        result.put("transactionKind", transactionKind);
         return result;
     }
 

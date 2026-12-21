@@ -48,6 +48,8 @@ final class SmsQueueStore {
                     try {
                         item.put("reply", reply);
                         item.put("status", "queued");
+                        item.put("merchantResolutionPending", false);
+                        item.remove("autoCategoryId");
                         item.remove(NOTIFICATION_DISMISSED_KEY);
                         item.remove("notificationError");
                         SecureStore.put(context, QUEUE_KEY, queue.toString());
@@ -86,6 +88,56 @@ final class SmsQueueStore {
         }
     }
 
+    static boolean setAutomaticCategory(Context context, String id, String categoryId, String merchant) {
+        synchronized (LOCK) {
+            JSONArray queue = read(context);
+            for (int i = 0; i < queue.length(); i++) {
+                JSONObject item = queue.optJSONObject(i);
+                if (item == null || !id.equals(item.optString("id"))) continue;
+                if (!"purchase".equals(item.optString("transactionKind")) || item.optDouble("amount", 0) <= 0) {
+                    return false;
+                }
+                try {
+                    item.put("autoCategoryId", categoryId);
+                    item.put("reply", "");
+                    item.put("status", "queued");
+                    item.put("merchantResolutionPending", false);
+                    if (merchant != null && !merchant.trim().isEmpty()) {
+                        item.put("merchant", merchant.trim());
+                        item.put("description", merchant.trim());
+                    }
+                    item.remove("notificationError");
+                    item.remove(NOTIFICATION_DISMISSED_KEY);
+                    SecureStore.put(context, QUEUE_KEY, queue.toString());
+                    return true;
+                } catch (Exception ignored) {
+                    return false;
+                }
+            }
+            return false;
+        }
+    }
+
+    static void completeMerchantResolution(Context context, String id, String merchant) {
+        synchronized (LOCK) {
+            JSONArray queue = read(context);
+            for (int i = 0; i < queue.length(); i++) {
+                JSONObject item = queue.optJSONObject(i);
+                if (item == null || !id.equals(item.optString("id"))) continue;
+                try {
+                    item.put("merchantResolutionPending", false);
+                    if (merchant != null && !merchant.trim().isEmpty()) {
+                        item.put("merchant", merchant.trim());
+                        item.put("description", merchant.trim());
+                        item.put("cbeReason", merchant.trim());
+                    }
+                    SecureStore.put(context, QUEUE_KEY, queue.toString());
+                } catch (Exception ignored) {}
+                return;
+            }
+        }
+    }
+
     static List<String> markPendingNotificationsDismissed(Context context) {
         synchronized (LOCK) {
             JSONArray queue = read(context);
@@ -112,6 +164,8 @@ final class SmsQueueStore {
             for (int i = 0; i < queue.length(); i++) {
                 JSONObject item = queue.optJSONObject(i);
                 if (item != null && (!item.optString("reply").trim().isEmpty()
+                    || !item.optString("autoCategoryId").trim().isEmpty()
+                    || item.optBoolean("merchantResolutionPending", false)
                     || (item.optDouble("feeAmount", 0) > 0 && !item.optBoolean("feeLogged", false)))) {
                     ids.add(item.optString("id"));
                 }
@@ -157,6 +211,7 @@ final class SmsQueueStore {
                     try {
                         item.put("status", "failed");
                         item.put("notificationError", message);
+                        item.put("merchantResolutionPending", false);
                         if (!item.optString("reply").trim().isEmpty()) {
                             item.remove(NOTIFICATION_DISMISSED_KEY);
                         }
@@ -169,8 +224,11 @@ final class SmsQueueStore {
     }
 
     static boolean isPendingNotification(JSONObject item) {
-        return item != null && item.optDouble("amount", 0) > 0 &&
-            (item.optString("reply").trim().isEmpty() || "failed".equals(item.optString("status")));
+        if (item == null || item.optDouble("amount", 0) <= 0) return false;
+        if (item.optBoolean("merchantResolutionPending", false)
+            && !"failed".equals(item.optString("status"))) return false;
+        return "failed".equals(item.optString("status")) ||
+            (item.optString("reply").trim().isEmpty() && item.optString("autoCategoryId").trim().isEmpty());
     }
 
     private static JSONArray read(Context context) {

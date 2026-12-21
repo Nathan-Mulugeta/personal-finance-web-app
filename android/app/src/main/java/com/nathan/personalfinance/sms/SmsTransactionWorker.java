@@ -50,6 +50,26 @@ public class SmsTransactionWorker extends Worker {
         }
 
         try {
+            if (item.optBoolean("merchantResolutionPending", false)) {
+                String reason = cbeReason(item);
+                String merchant = "MB Transfer".equalsIgnoreCase(reason.trim()) ? "" : reason.trim();
+                SmsQueueStore.completeMerchantResolution(context, id, merchant);
+                item.put("merchantResolutionPending", false);
+                if (!merchant.isEmpty()) {
+                    item.put("merchant", merchant);
+                    item.put("description", merchant);
+                    item.put("cbeReason", merchant);
+                }
+                String matchedCategoryId = MerchantCategoryRuleStore.matchingCategoryId(context, item);
+                if (!matchedCategoryId.isEmpty()) {
+                    SmsQueueStore.setAutomaticCategory(context, id, matchedCategoryId, merchant);
+                    item.put("autoCategoryId", matchedCategoryId);
+                } else {
+                    FinanceSmsNotifications.showPending(context, item);
+                    if (item.optDouble("feeAmount", 0) <= 0) return Result.success();
+                }
+            }
+
             JSONObject accountsResponse = getWithRefresh(session, "action=getAccounts&status=Active");
             JSONObject categoriesResponse = getWithRefresh(session, "action=getCategories");
             JSONArray accounts = accountsResponse.optJSONArray("data");
@@ -112,7 +132,9 @@ public class SmsTransactionWorker extends Worker {
                 }
                 return Result.success();
             }
-            if (item.optString("reply").trim().isEmpty()) {
+            String replyText = item.optString("reply").trim();
+            String automaticCategoryId = item.optString("autoCategoryId").trim();
+            if (replyText.isEmpty() && automaticCategoryId.isEmpty()) {
                 if (feeWarning) {
                     FinanceSmsNotifications.showPending(
                         context,
@@ -123,10 +145,9 @@ public class SmsTransactionWorker extends Worker {
                 return Result.success();
             }
 
-            String replyText = item.optString("reply").trim();
             JSONObject result;
             JSONArray fallbackRows = new JSONArray();
-            if (isTransferReply(replyText)) {
+            if (!replyText.isEmpty() && isTransferReply(replyText)) {
                 JSONObject target = resolveTransferTarget(replyText, accounts);
                 if (target == null) {
                     throw new PermanentException("For an internal transfer, reply ‘transfer to’ followed by an account name: " + activeAccountNames(accounts));
@@ -146,17 +167,31 @@ public class SmsTransactionWorker extends Worker {
                 result = postWithRefresh(session, endpoint, body);
                 fallbackRows = transferRows(eventId, account, target, item.optDouble("amount"), body.optString("Currency"), body.optString("Description"), body.optString("Date"));
             } else {
-                ReplyChoice reply = resolveReply(replyText, categories, item.optDouble("amount"));
-                if (reply.category != null) {
+                CategoryMatch category;
+                double transactionAmount = item.optDouble("amount");
+                if (!automaticCategoryId.isEmpty()) {
+                    category = resolveCategoryById(automaticCategoryId, categories);
+                    if (category == null || !"Expense".equalsIgnoreCase(category.type)) {
+                        throw new PermanentException("The merchant rule's category is no longer an active expense category. Update the rule in Settings.");
+                    }
+                } else {
+                    ReplyChoice reply = resolveReply(replyText, categories, transactionAmount);
+                    category = reply.category;
+                    transactionAmount = reply.amount;
+                }
+                if (category != null) {
                     JSONObject body = new JSONObject();
                     body.put("action", "createTransaction");
                     body.put("TransactionID", smsTransactionId(eventId, "main"));
                     body.put("AccountID", account.optString("AccountID"));
-                    body.put("CategoryID", reply.category.id);
-                    body.put("Amount", reply.amount);
+                    body.put("CategoryID", category.id);
+                    body.put("Amount", transactionAmount);
                     body.put("Currency", account.optString("Currency", "ETB"));
-                    body.put("Description", item.optString("description", item.optString("provider")));
-                    body.put("Type", reply.category.type);
+                    String description = item.optString("description").trim();
+                    if (description.isEmpty()) description = item.optString("merchant").trim();
+                    if (description.isEmpty()) description = item.optString("provider");
+                    body.put("Description", description);
+                    body.put("Type", category.type);
                     body.put("Date", isoDate(item.optLong("receivedAt", System.currentTimeMillis())));
                     fallbackRows.put(transactionRowFromBody(body));
                     result = postWithRefresh(session, endpoint, body);
@@ -393,6 +428,16 @@ public class SmsTransactionWorker extends Worker {
         return leafCount == 1 ? uniqueLeaf : null;
     }
 
+    private CategoryMatch resolveCategoryById(String id, JSONArray categories) {
+        for (int i = 0; i < categories.length(); i++) {
+            JSONObject category = categories.optJSONObject(i);
+            if (category == null || !id.equals(category.optString("CategoryID"))) continue;
+            if (!"Active".equalsIgnoreCase(category.optString("Status", "Active"))) return null;
+            return new CategoryMatch(category.optString("CategoryID"), category.optString("Type"));
+        }
+        return null;
+    }
+
     private ReplyChoice resolveReply(String reply, JSONArray categories, double defaultAmount) {
         String candidate = reply == null ? "" : reply.trim();
         double amount = defaultAmount;
@@ -475,15 +520,19 @@ public class SmsTransactionWorker extends Worker {
         StringBuilder text = new StringBuilder("Total: ")
             .append(String.format(Locale.US, "%.2f", item.optDouble("amount")))
             .append(", ").append(item.optString("reply"));
-        if (reason != null && !reason.trim().isEmpty() && !"MB Transfer".equalsIgnoreCase(reason.trim())) {
+        String merchant = item.optString("merchant").trim();
+        if (reason != null && !reason.trim().isEmpty()
+            && !"MB Transfer".equalsIgnoreCase(reason.trim())
+            && !reason.trim().equalsIgnoreCase(merchant)) {
             text.append(" (").append(reason.trim()).append(")");
         }
-        String merchant = item.optString("merchant").trim();
         if (!merchant.isEmpty()) text.append(" (").append(merchant).append(")");
         return text.toString();
     }
 
     private String cbeReason(JSONObject item) {
+        String cachedReason = item.optString("cbeReason").trim();
+        if (!cachedReason.isEmpty()) return cachedReason;
         String receiptId = item.optString("receiptId").trim();
         if (receiptId.isEmpty()) return "MB Transfer";
         HttpURLConnection connection = null;

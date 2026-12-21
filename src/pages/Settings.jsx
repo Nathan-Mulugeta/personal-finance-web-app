@@ -1,5 +1,6 @@
-import { useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { useDispatch, useSelector } from 'react-redux';
+import { useLocation, useNavigate } from 'react-router-dom';
 import {
   Box,
   Button,
@@ -32,9 +33,12 @@ import { usePageRefresh } from '../hooks/usePageRefresh';
 import { persistor } from '../store';
 import RefreshIcon from '@mui/icons-material/Refresh';
 import SmsIntegrationPanel from '../components/native/SmsIntegrationPanel';
+import SmsMerchantCategoryRules from '../components/settings/SmsMerchantCategoryRules';
 
 function Settings() {
   const dispatch = useDispatch();
+  const location = useLocation();
+  const navigate = useNavigate();
   const theme = useTheme();
   const isMobile = useMediaQuery(theme.breakpoints.down('sm'));
   const { settings, loading, error } = useSelector((state) => state.settings);
@@ -46,6 +50,16 @@ function Settings() {
   const [editValue, setEditValue] = useState('');
   const [isSaving, setIsSaving] = useState(false);
   const [saveError, setSaveError] = useState(null);
+  const [merchantRuleLaunch, setMerchantRuleLaunch] = useState(null);
+
+  useEffect(() => {
+    const request = location.state?.smsMerchantRule;
+    if (!request) return;
+    setMerchantRuleLaunch(request);
+    navigate(`${location.pathname}${location.search}`, { replace: true, state: null });
+  }, [location.key, location.pathname, location.search, location.state, navigate]);
+
+  const clearMerchantRuleLaunch = useCallback(() => setMerchantRuleLaunch(null), []);
 
   // Refresh data on navigation
   usePageRefresh({
@@ -179,6 +193,10 @@ function Settings() {
         }
       />
       <SmsIntegrationPanel />
+      <SmsMerchantCategoryRules
+        launchRequest={merchantRuleLaunch}
+        onLaunchHandled={clearMerchantRuleLaunch}
+      />
 
       {error && <ErrorMessage error={error} />}
 

@@ -39,11 +39,21 @@ public class FinanceSmsReceiver extends BroadcastReceiver {
             String id = makeId(sender, receivedAt, body.toString());
             parsed.put("id", id);
             parsed.put("body", body.toString());
+            boolean needsCbeMerchantResolution = parsed.optDouble("amount", 0) > 0
+                && "CBE".equals(parsed.optString("provider"))
+                && "purchase".equals(parsed.optString("transactionKind"))
+                && parsed.optString("merchant").trim().isEmpty()
+                && !parsed.optString("receiptId").trim().isEmpty();
+            if (needsCbeMerchantResolution) parsed.put("merchantResolutionPending", true);
+            String automaticCategoryId = MerchantCategoryRuleStore.matchingCategoryId(context, parsed);
+            if (!automaticCategoryId.isEmpty()) parsed.put("autoCategoryId", automaticCategoryId);
             if (SmsQueueStore.add(context, parsed)) {
-                if (parsed.optDouble("amount", 0) > 0) {
+                if (parsed.optDouble("amount", 0) > 0 && automaticCategoryId.isEmpty()
+                    && !needsCbeMerchantResolution) {
                     FinanceSmsNotifications.showPending(context, parsed);
                 }
-                if (parsed.optDouble("feeAmount", 0) > 0) {
+                if (!automaticCategoryId.isEmpty() || parsed.optDouble("feeAmount", 0) > 0
+                    || needsCbeMerchantResolution) {
                     SmsWorkScheduler.enqueue(context, id);
                 }
             }

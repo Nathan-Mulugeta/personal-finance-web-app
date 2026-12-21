@@ -44,6 +44,7 @@ import java.nio.charset.StandardCharsets;
 public class FinanceSmsPlugin extends Plugin {
     public static final String ACTION_QUICK_ENTRY = "com.nathan.personalfinance.action.QUICK_ENTRY";
     public static final String ACTION_OPEN_RECONCILIATION = FinanceSmsNotifications.ACTION_OPEN_RECONCILIATION;
+    public static final String ACTION_ADD_MERCHANT_RULE = "com.nathan.personalfinance.action.ADD_MERCHANT_RULE";
     public static final String ACTION_AUTH_SESSION_REFRESHED = "com.nathan.personalfinance.sms.AUTH_SESSION_REFRESHED";
     public static final String EXTRA_AUTH_SESSION = "auth_session";
     public static final Object SESSION_LOCK = new Object();
@@ -121,19 +122,35 @@ public class FinanceSmsPlugin extends Plugin {
             notifyListeners("quickEntryRequested", new JSObject(), true);
         } else if (intent != null && ACTION_OPEN_RECONCILIATION.equals(intent.getAction())) {
             notifyListeners("openReconciliationRequested", new JSObject(), true);
+        } else if (intent != null && ACTION_ADD_MERCHANT_RULE.equals(intent.getAction())) {
+            notifyListeners("addMerchantRuleRequested", merchantRuleLaunchPayload(intent), true);
+            intent.setAction(null);
         }
     }
 
     @PluginMethod
     public void getLaunchAction(PluginCall call) {
-        String action = getActivity() == null || getActivity().getIntent() == null
-            ? "" : getActivity().getIntent().getAction();
-        if (getActivity() != null && getActivity().getIntent() != null) {
-            getActivity().getIntent().setAction(null);
-        }
+        Intent intent = getActivity() == null ? null : getActivity().getIntent();
+        String action = intent == null ? "" : intent.getAction();
         JSObject result = new JSObject();
         result.put("action", action == null ? "" : action);
+        if (ACTION_ADD_MERCHANT_RULE.equals(action) && intent != null) {
+            result.put("smsId", intent.getStringExtra(FinanceSmsNotifications.EXTRA_SMS_ID));
+            result.put("merchant", intent.getStringExtra(FinanceSmsNotifications.EXTRA_MERCHANT));
+            result.put("provider", intent.getStringExtra(FinanceSmsNotifications.EXTRA_PROVIDER));
+            result.put("smsText", intent.getStringExtra(FinanceSmsNotifications.EXTRA_SMS_TEXT));
+        }
+        if (intent != null) intent.setAction(null);
         call.resolve(result);
+    }
+
+    private JSObject merchantRuleLaunchPayload(Intent intent) {
+        JSObject payload = new JSObject();
+        payload.put("smsId", intent.getStringExtra(FinanceSmsNotifications.EXTRA_SMS_ID));
+        payload.put("merchant", intent.getStringExtra(FinanceSmsNotifications.EXTRA_MERCHANT));
+        payload.put("provider", intent.getStringExtra(FinanceSmsNotifications.EXTRA_PROVIDER));
+        payload.put("smsText", intent.getStringExtra(FinanceSmsNotifications.EXTRA_SMS_TEXT));
+        return payload;
     }
 
     @PluginMethod
@@ -357,11 +374,34 @@ public class FinanceSmsPlugin extends Plugin {
         call.resolve();
     }
 
+    @PluginMethod
+    public void setMerchantCategoryRules(PluginCall call) {
+        MerchantCategoryRuleStore.save(getContext(), call.getArray("rules"));
+        call.resolve();
+    }
+
+    @PluginMethod
+    public void categorizePendingSms(PluginCall call) {
+        String smsId = call.getString("smsId", "").trim();
+        String categoryId = call.getString("categoryId", "").trim();
+        String merchant = call.getString("merchant", "");
+        if (smsId.isEmpty() || categoryId.isEmpty()) {
+            call.reject("A transaction and expense category are required");
+            return;
+        }
+        if (!SmsQueueStore.setAutomaticCategory(getContext(), smsId, categoryId, merchant)) {
+            call.reject("This SMS is no longer available for merchant categorization");
+            return;
+        }
+        FinanceSmsNotifications.dismissReplyForSaving(getContext(), smsId);
+        SmsWorkScheduler.enqueue(getContext(), smsId);
+        call.resolve();
+    }
+
     private void postPendingNotifications() {
         ReconciliationReminderScheduler.scheduleNext(getContext());
         for (JSONObject item : SmsQueueStore.all(getContext())) {
-            if (item.optDouble("amount", 0) > 0 &&
-                (item.optString("reply").trim().isEmpty() || "failed".equals(item.optString("status")))) {
+            if (SmsQueueStore.isPendingNotification(item)) {
                 FinanceSmsNotifications.showPending(
                     getContext(), item, item.optString("notificationError", null)
                 );
@@ -446,6 +486,7 @@ public class FinanceSmsPlugin extends Plugin {
         synchronized (SESSION_LOCK) {
             SecureStore.remove(getContext(), SmsQueueStore.SESSION_KEY);
         }
+        MerchantCategoryRuleStore.save(getContext(), new JSONArray());
         call.resolve();
     }
 
