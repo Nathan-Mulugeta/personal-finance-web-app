@@ -107,8 +107,12 @@ final class FinanceSmsNotifications {
             context, notificationId, replyIntent,
             PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_MUTABLE
         );
+        List<String> categorySuggestions = SmsCategorySuggestionStore.choices(context, item);
+        CharSequence[] categoryChoices = categorySuggestions.toArray(new CharSequence[0]);
         RemoteInput remoteInput = new RemoteInput.Builder(RESULT_KEY)
-            .setLabel("Category or description")
+            .setLabel("Category or transfer description")
+            .setChoices(categoryChoices)
+            .setAllowFreeFormInput(true)
             .build();
         NotificationCompat.Action replyAction = new NotificationCompat.Action.Builder(
             android.R.drawable.ic_menu_send,
@@ -137,7 +141,8 @@ final class FinanceSmsNotifications {
             .setAutoCancel(false)
             .setOnlyAlertOnce(false)
             .addAction(replyAction);
-        if ("purchase".equals(item.optString("transactionKind"))) {
+        String transactionKind = item.optString("transactionKind");
+        if ("purchase".equals(transactionKind) || "unknown".equals(transactionKind)) {
             Intent addRuleIntent = new Intent(context, MainActivity.class)
                 .setAction(FinanceSmsPlugin.ACTION_ADD_MERCHANT_RULE)
                 .addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP | Intent.FLAG_ACTIVITY_SINGLE_TOP)
@@ -150,6 +155,23 @@ final class FinanceSmsNotifications {
                 PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE
             );
             builder.addAction(android.R.drawable.ic_menu_manage, "Add merchant rule", addRulePendingIntent);
+        }
+        boolean cbeReceiptDebit = "CBE".equalsIgnoreCase(provider)
+            && ("purchase".equals(transactionKind) || "unknown".equals(transactionKind))
+            && !item.optString("receiptId").trim().isEmpty();
+        if ("transfer".equals(transactionKind) || cbeReceiptDebit) {
+            Intent addTransferRuleIntent = new Intent(context, MainActivity.class)
+                .setAction(FinanceSmsPlugin.ACTION_ADD_TRANSFER_RULE)
+                .addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP | Intent.FLAG_ACTIVITY_SINGLE_TOP)
+                .putExtra(EXTRA_SMS_ID, id)
+                .putExtra(EXTRA_MERCHANT, merchant)
+                .putExtra(EXTRA_PROVIDER, provider)
+                .putExtra(EXTRA_SMS_TEXT, item.optString("body", ""));
+            PendingIntent addTransferRulePendingIntent = PendingIntent.getActivity(
+                context, notificationId + 1, addTransferRuleIntent,
+                PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE
+            );
+            builder.addAction(android.R.drawable.ic_menu_manage, "Add transfer rule", addTransferRulePendingIntent);
         }
         NotificationManagerCompat.from(context).notify(notificationId, builder.build());
         refreshSmsGroupSummary(context);

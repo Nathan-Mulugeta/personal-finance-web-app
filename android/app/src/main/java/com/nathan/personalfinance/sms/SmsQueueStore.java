@@ -50,6 +50,7 @@ final class SmsQueueStore {
                         item.put("status", "queued");
                         item.put("merchantResolutionPending", false);
                         item.remove("autoCategoryId");
+                        item.remove("autoTransferToAccountId");
                         item.remove(NOTIFICATION_DISMISSED_KEY);
                         item.remove("notificationError");
                         SecureStore.put(context, QUEUE_KEY, queue.toString());
@@ -94,17 +95,55 @@ final class SmsQueueStore {
             for (int i = 0; i < queue.length(); i++) {
                 JSONObject item = queue.optJSONObject(i);
                 if (item == null || !id.equals(item.optString("id"))) continue;
-                if (!"purchase".equals(item.optString("transactionKind")) || item.optDouble("amount", 0) <= 0) {
+                String kind = item.optString("transactionKind");
+                if (!("purchase".equals(kind) || "unknown".equals(kind)) || item.optDouble("amount", 0) <= 0) {
                     return false;
                 }
                 try {
                     item.put("autoCategoryId", categoryId);
+                    item.put("transactionKind", "purchase");
                     item.put("reply", "");
                     item.put("status", "queued");
                     item.put("merchantResolutionPending", false);
+                    item.remove("autoTransferToAccountId");
                     if (merchant != null && !merchant.trim().isEmpty()) {
                         item.put("merchant", merchant.trim());
                         item.put("description", merchant.trim());
+                    }
+                    item.remove("notificationError");
+                    item.remove(NOTIFICATION_DISMISSED_KEY);
+                    SecureStore.put(context, QUEUE_KEY, queue.toString());
+                    return true;
+                } catch (Exception ignored) {
+                    return false;
+                }
+            }
+            return false;
+        }
+    }
+
+    static boolean setAutomaticTransferDestination(
+        Context context,
+        String id,
+        String destinationAccountId,
+        String matchText
+    ) {
+        synchronized (LOCK) {
+            JSONArray queue = read(context);
+            for (int i = 0; i < queue.length(); i++) {
+                JSONObject item = queue.optJSONObject(i);
+                if (item == null || !id.equals(item.optString("id"))) continue;
+                if (!SmsTransferRuleStore.isTransferCandidate(item) || item.optDouble("amount", 0) <= 0) {
+                    return false;
+                }
+                try {
+                    item.put("autoTransferToAccountId", destinationAccountId);
+                    item.put("reply", "");
+                    item.put("status", "queued");
+                    item.put("merchantResolutionPending", false);
+                    item.remove("autoCategoryId");
+                    if (matchText != null && !matchText.trim().isEmpty()) {
+                        item.put("transferRuleMatchText", matchText.trim());
                     }
                     item.remove("notificationError");
                     item.remove(NOTIFICATION_DISMISSED_KEY);
@@ -165,6 +204,7 @@ final class SmsQueueStore {
                 JSONObject item = queue.optJSONObject(i);
                 if (item != null && (!item.optString("reply").trim().isEmpty()
                     || !item.optString("autoCategoryId").trim().isEmpty()
+                    || !item.optString("autoTransferToAccountId").trim().isEmpty()
                     || item.optBoolean("merchantResolutionPending", false)
                     || (item.optDouble("feeAmount", 0) > 0 && !item.optBoolean("feeLogged", false)))) {
                     ids.add(item.optString("id"));
@@ -228,7 +268,9 @@ final class SmsQueueStore {
         if (item.optBoolean("merchantResolutionPending", false)
             && !"failed".equals(item.optString("status"))) return false;
         return "failed".equals(item.optString("status")) ||
-            (item.optString("reply").trim().isEmpty() && item.optString("autoCategoryId").trim().isEmpty());
+            (item.optString("reply").trim().isEmpty()
+                && item.optString("autoCategoryId").trim().isEmpty()
+                && item.optString("autoTransferToAccountId").trim().isEmpty());
     }
 
     private static JSONArray read(Context context) {

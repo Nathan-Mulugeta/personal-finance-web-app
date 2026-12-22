@@ -20,7 +20,12 @@ final class MerchantCategoryRuleStore {
     }
 
     static String matchingCategoryId(Context context, JSONObject item) {
-        if (item == null || !"purchase".equals(item.optString("transactionKind"))) return "";
+        if (item == null) return "";
+        String kind = item.optString("transactionKind");
+        if (!("purchase".equals(kind) || "unknown".equals(kind))) return "";
+        if ("unknown".equals(kind) && item.optString("body").matches(
+            "(?is).*\\b(?:transferr?ed|transfer|received|withdraw(?:al|n)?)\\b.*"
+        )) return "";
         String merchant = normalize(item.optString("merchant", ""));
         if (merchant.isEmpty()) return "";
 

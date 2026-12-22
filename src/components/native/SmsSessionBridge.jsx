@@ -1,9 +1,10 @@
-import { useEffect } from 'react';
+import { useEffect, useMemo } from 'react';
 import { useDispatch, useSelector } from 'react-redux';
 import { useNavigate } from 'react-router-dom';
 import {
   FinanceSms,
   ADD_MERCHANT_RULE_ACTION,
+  ADD_TRANSFER_RULE_ACTION,
   acknowledgeCompletedSmsTransactions,
   getCompletedSmsTransactions,
   getDeviceReconciliationState,
@@ -11,6 +12,8 @@ import {
   isAndroidNativeApp,
   resurfacePendingSmsNotifications,
   setNativeMerchantCategoryRules,
+  setNativeSmsCategorySuggestions,
+  setNativeTransferRules,
 } from '../../lib/native/financeSms';
 import {
   NATIVE_SESSION_SYNC_KEY,
@@ -26,6 +29,11 @@ import {
   parseSmsMerchantRules,
   SMS_MERCHANT_RULES_SETTING_KEY,
 } from '../../utils/smsMerchantRules';
+import {
+  parseSmsTransferRules,
+  SMS_TRANSFER_RULES_SETTING_KEY,
+} from '../../utils/smsTransferRules';
+import { buildSmsCategorySuggestions } from '../../utils/smsCategorySuggestions';
 
 /** Keep the Android background worker's encrypted session current. */
 export default function SmsSessionBridge({ onLaunchResolved }) {
@@ -33,6 +41,8 @@ export default function SmsSessionBridge({ onLaunchResolved }) {
   const dispatch = useDispatch();
   const { settings, isInitialized: settingsInitialized } = useSelector((state) => state.settings);
   const sessionUserId = useSelector((state) => state.auth.user?.id || '');
+  const { categories, isInitialized: categoriesInitialized } = useSelector((state) => state.categories);
+  const { allTransactions, isInitialized: transactionsInitialized } = useSelector((state) => state.transactions);
   const merchantRulesSetting = settings.find(
     (setting) => setting.setting_key === SMS_MERCHANT_RULES_SETTING_KEY,
   );
@@ -40,6 +50,17 @@ export default function SmsSessionBridge({ onLaunchResolved }) {
     (!merchantRulesSetting.user_id || merchantRulesSetting.user_id === sessionUserId)
     ? merchantRulesSetting.setting_value || ''
     : '';
+  const transferRulesSetting = settings.find(
+    (setting) => setting.setting_key === SMS_TRANSFER_RULES_SETTING_KEY,
+  );
+  const transferRulesValue = transferRulesSetting &&
+    (!transferRulesSetting.user_id || transferRulesSetting.user_id === sessionUserId)
+    ? transferRulesSetting.setting_value || ''
+    : '';
+  const categorySuggestions = useMemo(
+    () => buildSmsCategorySuggestions(categories, allTransactions),
+    [categories, allTransactions],
+  );
 
   useEffect(() => {
     if (!isAndroidNativeApp()) return undefined;
@@ -48,6 +69,7 @@ export default function SmsSessionBridge({ onLaunchResolved }) {
     let shortcutListener;
     let reconciliationListener;
     let merchantRuleListener;
+    let transferRuleListener;
     let savedTransactionsListener;
     let authSessionListener;
     let signedOutInProcess = false;
@@ -59,6 +81,17 @@ export default function SmsSessionBridge({ onLaunchResolved }) {
           smsId: request?.smsId || '',
           merchant: request?.merchant || '',
           provider: request?.provider || 'Any',
+          smsText: request?.smsText || '',
+          requestId: Date.now(),
+        },
+      },
+    });
+    const openTransferRule = (request) => navigate('/settings', {
+      state: {
+        smsTransferRule: {
+          smsId: request?.smsId || '',
+          provider: request?.provider || 'CBE',
+          merchant: request?.merchant || '',
           smsText: request?.smsText || '',
           requestId: Date.now(),
         },
@@ -117,6 +150,11 @@ export default function SmsSessionBridge({ onLaunchResolved }) {
           merchantRuleListener.remove();
           return;
         }
+        transferRuleListener = await FinanceSms.addListener('addTransferRuleRequested', openTransferRule);
+        if (disposed) {
+          transferRuleListener.remove();
+          return;
+        }
         savedTransactionsListener = await FinanceSms.addListener(
           'smsTransactionsSaved',
           (event) => cacheCompletedTransactions(event?.transactions),
@@ -138,6 +176,7 @@ export default function SmsSessionBridge({ onLaunchResolved }) {
         if (launch?.action === 'com.nathan.personalfinance.action.QUICK_ENTRY') openQuickEntry();
         if (launch?.action === 'com.nathan.personalfinance.action.OPEN_RECONCILIATION') openReconciliation();
         if (launch?.action === ADD_MERCHANT_RULE_ACTION) openMerchantRule(launch);
+        if (launch?.action === ADD_TRANSFER_RULE_ACTION) openTransferRule(launch);
         onLaunchResolved?.();
         await loadCompletedTransactions();
       } catch {
@@ -152,8 +191,11 @@ export default function SmsSessionBridge({ onLaunchResolved }) {
           try {
             await FinanceSms.clearSessionContext();
             await setNativeMerchantCategoryRules([]);
+            await setNativeTransferRules([]);
             window.localStorage.removeItem(NATIVE_SESSION_SYNC_KEY);
-          } catch {}
+          } catch {
+            // Session teardown should continue if the optional local cleanup fails.
+          }
         }
         return;
       }
@@ -211,6 +253,7 @@ export default function SmsSessionBridge({ onLaunchResolved }) {
       shortcutListener?.remove();
       reconciliationListener?.remove();
       merchantRuleListener?.remove();
+      transferRuleListener?.remove();
       savedTransactionsListener?.remove();
       authSessionListener?.remove();
       window.clearInterval(devicePoll);
@@ -229,6 +272,20 @@ export default function SmsSessionBridge({ onLaunchResolved }) {
       console.warn('Could not sync SMS merchant rules to this phone');
     });
   }, [merchantRulesValue, sessionUserId, settingsInitialized]);
+
+  useEffect(() => {
+    if (!isAndroidNativeApp() || !settingsInitialized || !sessionUserId) return;
+    setNativeTransferRules(parseSmsTransferRules(transferRulesValue)).catch(() => {
+      console.warn('Could not sync SMS transfer rules to this phone');
+    });
+  }, [sessionUserId, settingsInitialized, transferRulesValue]);
+
+  useEffect(() => {
+    if (!isAndroidNativeApp() || !categoriesInitialized || !transactionsInitialized || !sessionUserId) return;
+    setNativeSmsCategorySuggestions(categorySuggestions).catch(() => {
+      console.warn('Could not sync SMS category suggestions to this phone');
+    });
+  }, [categoriesInitialized, categorySuggestions, sessionUserId, transactionsInitialized]);
 
   return null;
 }

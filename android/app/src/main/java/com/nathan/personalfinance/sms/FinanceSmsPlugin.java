@@ -45,6 +45,7 @@ public class FinanceSmsPlugin extends Plugin {
     public static final String ACTION_QUICK_ENTRY = "com.nathan.personalfinance.action.QUICK_ENTRY";
     public static final String ACTION_OPEN_RECONCILIATION = FinanceSmsNotifications.ACTION_OPEN_RECONCILIATION;
     public static final String ACTION_ADD_MERCHANT_RULE = "com.nathan.personalfinance.action.ADD_MERCHANT_RULE";
+    public static final String ACTION_ADD_TRANSFER_RULE = "com.nathan.personalfinance.action.ADD_TRANSFER_RULE";
     public static final String ACTION_AUTH_SESSION_REFRESHED = "com.nathan.personalfinance.sms.AUTH_SESSION_REFRESHED";
     public static final String EXTRA_AUTH_SESSION = "auth_session";
     public static final Object SESSION_LOCK = new Object();
@@ -125,6 +126,9 @@ public class FinanceSmsPlugin extends Plugin {
         } else if (intent != null && ACTION_ADD_MERCHANT_RULE.equals(intent.getAction())) {
             notifyListeners("addMerchantRuleRequested", merchantRuleLaunchPayload(intent), true);
             intent.setAction(null);
+        } else if (intent != null && ACTION_ADD_TRANSFER_RULE.equals(intent.getAction())) {
+            notifyListeners("addTransferRuleRequested", merchantRuleLaunchPayload(intent), true);
+            intent.setAction(null);
         }
     }
 
@@ -134,7 +138,7 @@ public class FinanceSmsPlugin extends Plugin {
         String action = intent == null ? "" : intent.getAction();
         JSObject result = new JSObject();
         result.put("action", action == null ? "" : action);
-        if (ACTION_ADD_MERCHANT_RULE.equals(action) && intent != null) {
+        if ((ACTION_ADD_MERCHANT_RULE.equals(action) || ACTION_ADD_TRANSFER_RULE.equals(action)) && intent != null) {
             result.put("smsId", intent.getStringExtra(FinanceSmsNotifications.EXTRA_SMS_ID));
             result.put("merchant", intent.getStringExtra(FinanceSmsNotifications.EXTRA_MERCHANT));
             result.put("provider", intent.getStringExtra(FinanceSmsNotifications.EXTRA_PROVIDER));
@@ -384,6 +388,18 @@ public class FinanceSmsPlugin extends Plugin {
     }
 
     @PluginMethod
+    public void setTransferRules(PluginCall call) {
+        SmsTransferRuleStore.save(getContext(), call.getArray("rules"));
+        call.resolve();
+    }
+
+    @PluginMethod
+    public void setSmsCategorySuggestions(PluginCall call) {
+        SmsCategorySuggestionStore.setFrequentCategories(getContext(), call.getArray("categories"));
+        call.resolve();
+    }
+
+    @PluginMethod
     public void categorizePendingSms(PluginCall call) {
         String smsId = call.getString("smsId", "").trim();
         String categoryId = call.getString("categoryId", "").trim();
@@ -394,6 +410,26 @@ public class FinanceSmsPlugin extends Plugin {
         }
         if (!SmsQueueStore.setAutomaticCategory(getContext(), smsId, categoryId, merchant)) {
             call.reject("This SMS is no longer available for merchant categorization");
+            return;
+        }
+        FinanceSmsNotifications.dismissReplyForSaving(getContext(), smsId);
+        SmsWorkScheduler.enqueue(getContext(), smsId);
+        call.resolve();
+    }
+
+    @PluginMethod
+    public void applyTransferRuleToPendingSms(PluginCall call) {
+        String smsId = call.getString("smsId", "").trim();
+        String destinationAccountId = call.getString("destinationAccountId", "").trim();
+        String matchText = call.getString("matchText", "");
+        if (smsId.isEmpty() || destinationAccountId.isEmpty()) {
+            call.reject("A transaction and destination account are required");
+            return;
+        }
+        if (!SmsQueueStore.setAutomaticTransferDestination(
+            getContext(), smsId, destinationAccountId, matchText
+        )) {
+            call.reject("This SMS is no longer available for transfer logging");
             return;
         }
         FinanceSmsNotifications.dismissReplyForSaving(getContext(), smsId);
@@ -495,6 +531,8 @@ public class FinanceSmsPlugin extends Plugin {
             SecureStore.remove(getContext(), SmsQueueStore.SESSION_KEY);
         }
         MerchantCategoryRuleStore.save(getContext(), new JSONArray());
+        SmsTransferRuleStore.clear(getContext());
+        SmsCategorySuggestionStore.clear(getContext());
         call.resolve();
     }
 

@@ -2,6 +2,7 @@ import { Capacitor, registerPlugin } from '@capacitor/core';
 
 export const FinanceSms = registerPlugin('FinanceSms');
 export const ADD_MERCHANT_RULE_ACTION = 'com.nathan.personalfinance.action.ADD_MERCHANT_RULE';
+export const ADD_TRANSFER_RULE_ACTION = 'com.nathan.personalfinance.action.ADD_TRANSFER_RULE';
 
 export function isAndroidNativeApp() {
   return Capacitor.getPlatform() === 'android';
@@ -32,9 +33,24 @@ export async function setNativeMerchantCategoryRules(rules) {
   return FinanceSms.setMerchantCategoryRules({ rules: rules || [] });
 }
 
+export async function setNativeTransferRules(rules) {
+  if (!isAndroidNativeApp()) return;
+  return FinanceSms.setTransferRules({ rules: rules || [] });
+}
+
+export async function setNativeSmsCategorySuggestions(categories) {
+  if (!isAndroidNativeApp()) return;
+  return FinanceSms.setSmsCategorySuggestions({ categories: categories || [] });
+}
+
 export async function categorizePendingSms(smsId, categoryId, merchant = '') {
   if (!isAndroidNativeApp()) return;
   return FinanceSms.categorizePendingSms({ smsId, categoryId, merchant });
+}
+
+export async function applyTransferRuleToPendingSms(smsId, destinationAccountId, matchText = '') {
+  if (!isAndroidNativeApp()) return;
+  return FinanceSms.applyTransferRuleToPendingSms({ smsId, destinationAccountId, matchText });
 }
 
 export async function getLatestBankBalances() {

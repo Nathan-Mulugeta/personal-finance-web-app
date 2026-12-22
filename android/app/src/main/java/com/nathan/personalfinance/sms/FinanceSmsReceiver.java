@@ -41,19 +41,28 @@ public class FinanceSmsReceiver extends BroadcastReceiver {
             parsed.put("body", body.toString());
             boolean needsCbeMerchantResolution = parsed.optDouble("amount", 0) > 0
                 && "CBE".equals(parsed.optString("provider"))
-                && "purchase".equals(parsed.optString("transactionKind"))
+                && ("purchase".equals(parsed.optString("transactionKind"))
+                    || "transfer".equals(parsed.optString("transactionKind"))
+                    || "unknown".equals(parsed.optString("transactionKind")))
                 && parsed.optString("merchant").trim().isEmpty()
                 && !parsed.optString("receiptId").trim().isEmpty();
-            if (needsCbeMerchantResolution) parsed.put("merchantResolutionPending", true);
-            String automaticCategoryId = MerchantCategoryRuleStore.matchingCategoryId(context, parsed);
+            String automaticTransferDestination = SmsTransferRuleStore.matchingDestinationAccountId(context, parsed);
+            if (!automaticTransferDestination.isEmpty()) {
+                parsed.put("autoTransferToAccountId", automaticTransferDestination);
+            }
+            String automaticCategoryId = automaticTransferDestination.isEmpty()
+                ? MerchantCategoryRuleStore.matchingCategoryId(context, parsed) : "";
             if (!automaticCategoryId.isEmpty()) parsed.put("autoCategoryId", automaticCategoryId);
+            boolean resolveCbeMerchant = needsCbeMerchantResolution
+                && automaticTransferDestination.isEmpty() && automaticCategoryId.isEmpty();
+            if (resolveCbeMerchant) parsed.put("merchantResolutionPending", true);
             if (SmsQueueStore.add(context, parsed)) {
                 if (parsed.optDouble("amount", 0) > 0 && automaticCategoryId.isEmpty()
-                    && !needsCbeMerchantResolution) {
+                    && automaticTransferDestination.isEmpty() && !resolveCbeMerchant) {
                     FinanceSmsNotifications.showPending(context, parsed);
                 }
-                if (!automaticCategoryId.isEmpty() || parsed.optDouble("feeAmount", 0) > 0
-                    || needsCbeMerchantResolution) {
+                if (!automaticCategoryId.isEmpty() || !automaticTransferDestination.isEmpty()
+                    || parsed.optDouble("feeAmount", 0) > 0 || resolveCbeMerchant) {
                     SmsWorkScheduler.enqueue(context, id);
                 }
             }

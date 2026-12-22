@@ -20,6 +20,7 @@ import java.nio.charset.StandardCharsets;
 import java.text.SimpleDateFormat;
 import java.util.Date;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.Locale;
 import java.util.Map;
 import java.util.TimeZone;
@@ -60,13 +61,19 @@ public class SmsTransactionWorker extends Worker {
                     item.put("description", merchant);
                     item.put("cbeReason", merchant);
                 }
-                String matchedCategoryId = MerchantCategoryRuleStore.matchingCategoryId(context, item);
-                if (!matchedCategoryId.isEmpty()) {
-                    SmsQueueStore.setAutomaticCategory(context, id, matchedCategoryId, merchant);
-                    item.put("autoCategoryId", matchedCategoryId);
+                String transferDestinationId = SmsTransferRuleStore.matchingDestinationAccountId(context, item);
+                if (!transferDestinationId.isEmpty()) {
+                    SmsQueueStore.setAutomaticTransferDestination(context, id, transferDestinationId, merchant);
+                    item.put("autoTransferToAccountId", transferDestinationId);
                 } else {
-                    FinanceSmsNotifications.showPending(context, item);
-                    if (item.optDouble("feeAmount", 0) <= 0) return Result.success();
+                    String matchedCategoryId = MerchantCategoryRuleStore.matchingCategoryId(context, item);
+                    if (!matchedCategoryId.isEmpty()) {
+                        SmsQueueStore.setAutomaticCategory(context, id, matchedCategoryId, merchant);
+                        item.put("autoCategoryId", matchedCategoryId);
+                    } else {
+                        FinanceSmsNotifications.showPending(context, item);
+                        if (item.optDouble("feeAmount", 0) <= 0) return Result.success();
+                    }
                 }
             }
 
@@ -134,7 +141,8 @@ public class SmsTransactionWorker extends Worker {
             }
             String replyText = item.optString("reply").trim();
             String automaticCategoryId = item.optString("autoCategoryId").trim();
-            if (replyText.isEmpty() && automaticCategoryId.isEmpty()) {
+            String automaticTransferDestinationId = item.optString("autoTransferToAccountId").trim();
+            if (replyText.isEmpty() && automaticCategoryId.isEmpty() && automaticTransferDestinationId.isEmpty()) {
                 if (feeWarning) {
                     FinanceSmsNotifications.showPending(
                         context,
@@ -147,10 +155,14 @@ public class SmsTransactionWorker extends Worker {
 
             JSONObject result;
             JSONArray fallbackRows = new JSONArray();
-            if (!replyText.isEmpty() && isTransferReply(replyText)) {
-                JSONObject target = resolveTransferTarget(replyText, accounts);
+            if (!automaticTransferDestinationId.isEmpty() || (!replyText.isEmpty() && isTransferReply(replyText))) {
+                JSONObject target = automaticTransferDestinationId.isEmpty()
+                    ? resolveTransferTarget(replyText, accounts)
+                    : findAccountById(accounts, automaticTransferDestinationId);
                 if (target == null) {
-                    throw new PermanentException("For an internal transfer, reply ‘transfer to’ followed by an account name: " + activeAccountNames(accounts));
+                    throw new PermanentException(automaticTransferDestinationId.isEmpty()
+                        ? "For an internal transfer, reply ‘transfer to’ followed by an account name: " + activeAccountNames(accounts)
+                        : "The destination account in this transfer rule is no longer active. Update the rule in Settings.");
                 }
                 if (account.optString("AccountID").equals(target.optString("AccountID"))) {
                     throw new PermanentException("Choose a different destination account for this transfer.");
@@ -215,6 +227,7 @@ public class SmsTransactionWorker extends Worker {
             }
             JSONArray completedRows = transactionRowsFromResult(result);
             if (completedRows.length() == 0) completedRows = fallbackRows;
+            recordCategorySuggestions(context, item, completedRows, categories);
             CompletedSmsTransactionsStore.add(context, completedRows);
             SmsQueueStore.remove(context, id);
             FinanceSmsNotifications.cancel(context, id);
@@ -402,6 +415,58 @@ public class SmsTransactionWorker extends Worker {
             if (account != null && name.equalsIgnoreCase(account.optString("Name").trim())) return account;
         }
         return null;
+    }
+
+    private JSONObject findAccountById(JSONArray accounts, String id) {
+        for (int i = 0; i < accounts.length(); i++) {
+            JSONObject account = accounts.optJSONObject(i);
+            if (account != null && id.equals(account.optString("AccountID"))
+                && "Active".equalsIgnoreCase(account.optString("Status", "Active"))) return account;
+        }
+        return null;
+    }
+
+    private void recordCategorySuggestions(
+        Context context,
+        JSONObject item,
+        JSONArray transactionRows,
+        JSONArray categories
+    ) {
+        Map<String, JSONObject> categoriesById = new HashMap<>();
+        for (int i = 0; i < categories.length(); i++) {
+            JSONObject category = categories.optJSONObject(i);
+            if (category != null) categoriesById.put(category.optString("CategoryID"), category);
+        }
+
+        Map<String, JSONObject> savedExpenseCategories = new LinkedHashMap<>();
+        for (int i = 0; i < transactionRows.length(); i++) {
+            JSONObject row = transactionRows.optJSONObject(i);
+            if (row == null) continue;
+            String categoryId = valueString(row, "category_id", "CategoryID");
+            if (categoryId.isEmpty()) continue;
+            JSONObject category = categoriesById.get(categoryId);
+            if (category == null || !"Expense".equalsIgnoreCase(category.optString("Type"))) continue;
+            savedExpenseCategories.put(categoryId, category);
+        }
+
+        String merchant = item.optString("merchant").trim();
+        boolean oneCategory = savedExpenseCategories.size() == 1;
+        for (Map.Entry<String, JSONObject> saved : savedExpenseCategories.entrySet()) {
+            String name = categoryPath(saved.getValue(), categoriesById, 0);
+            SmsCategorySuggestionStore.record(
+                context,
+                oneCategory ? merchant : "",
+                saved.getKey(),
+                name
+            );
+        }
+    }
+
+    private String valueString(JSONObject object, String firstKey, String secondKey) {
+        Object value = object.opt(firstKey);
+        if (value == null || value == JSONObject.NULL) value = object.opt(secondKey);
+        if (value == null || value == JSONObject.NULL) return "";
+        return String.valueOf(value).trim();
     }
 
     private CategoryMatch resolveCategory(String reply, JSONArray categories) {

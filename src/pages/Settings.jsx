@@ -34,6 +34,7 @@ import { persistor } from '../store';
 import RefreshIcon from '@mui/icons-material/Refresh';
 import SmsIntegrationPanel from '../components/native/SmsIntegrationPanel';
 import SmsMerchantCategoryRules from '../components/settings/SmsMerchantCategoryRules';
+import SmsTransferRules from '../components/settings/SmsTransferRules';
 
 function Settings() {
   const dispatch = useDispatch();
@@ -51,15 +52,19 @@ function Settings() {
   const [isSaving, setIsSaving] = useState(false);
   const [saveError, setSaveError] = useState(null);
   const [merchantRuleLaunch, setMerchantRuleLaunch] = useState(null);
+  const [transferRuleLaunch, setTransferRuleLaunch] = useState(null);
 
   useEffect(() => {
-    const request = location.state?.smsMerchantRule;
-    if (!request) return;
-    setMerchantRuleLaunch(request);
+    const merchantRequest = location.state?.smsMerchantRule;
+    const transferRequest = location.state?.smsTransferRule;
+    if (!merchantRequest && !transferRequest) return;
+    if (merchantRequest) setMerchantRuleLaunch(merchantRequest);
+    if (transferRequest) setTransferRuleLaunch(transferRequest);
     navigate(`${location.pathname}${location.search}`, { replace: true, state: null });
   }, [location.key, location.pathname, location.search, location.state, navigate]);
 
   const clearMerchantRuleLaunch = useCallback(() => setMerchantRuleLaunch(null), []);
+  const clearTransferRuleLaunch = useCallback(() => setTransferRuleLaunch(null), []);
 
   // Refresh data on navigation
   usePageRefresh({
@@ -196,6 +201,10 @@ function Settings() {
       <SmsMerchantCategoryRules
         launchRequest={merchantRuleLaunch}
         onLaunchHandled={clearMerchantRuleLaunch}
+      />
+      <SmsTransferRules
+        launchRequest={transferRuleLaunch}
+        onLaunchHandled={clearTransferRuleLaunch}
       />
 
       {error && <ErrorMessage error={error} />}

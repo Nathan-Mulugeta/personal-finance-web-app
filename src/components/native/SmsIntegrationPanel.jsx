@@ -51,7 +51,7 @@ export default function SmsIntegrationPanel() {
           <Typography variant="h6">Bank SMS categorization</Typography>
         </Box>
         <Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>
-          Receive separate replyable notifications for Telebirr and CBE transaction messages. Exact category replies are saved directly; other replies use AI. Reply “transfer to CBE” or another account name to record an internal transfer. Message text stays encrypted on this phone and is removed after a successful save. The latest CBE and Telebirr balances are kept encrypted on this phone for reconciliation.
+          Receive separate replyable notifications for Telebirr and CBE transaction messages. Suggested categories appear when you tap Categorize, and you can still type any category or transfer instruction. Exact category replies are saved directly; other replies use AI. Message text stays encrypted on this phone and is removed after a successful save. The latest CBE and Telebirr balances are kept encrypted on this phone for reconciliation.
         </Typography>
         {error && <Alert severity="info" sx={{ mb: 2 }}>{error}</Alert>}
         <Button
