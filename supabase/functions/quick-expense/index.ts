@@ -804,7 +804,7 @@ Deno.serve(async (req: Request) => {
         }));
 
       const prompt = buildNaturalLanguagePrompt(Text, leafCategories);
-      const url = `https://generativelanguage.googleapis.com/v1/models/gemini-3.1-flash-lite:generateContent?key=${geminiKey}`;
+      const url = `https://generativelanguage.googleapis.com/v1/models/gemini-3.5-flash-lite:generateContent?key=${geminiKey}`;
 
       const aiResponse = await fetch(url, {
         method: 'POST',

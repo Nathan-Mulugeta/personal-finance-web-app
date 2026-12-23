@@ -10,13 +10,13 @@ import { jsonrepair } from 'jsonrepair';
 const PROVIDERS = {
   openai: {
     apiBase: 'https://api.openai.com/v1',
-    model: 'gpt-4.1',
-    textModel: 'gpt-4o-mini',
+    model: 'gpt-6-luna',
+    textModel: 'gpt-6-luna',
   },
   gemini: {
     apiBase: 'https://generativelanguage.googleapis.com/v1/models',
-    model: 'gemini-3.5-flash',
-    textModel: 'gemini-3.1-flash-lite',
+    model: 'gemini-3.8-flash',
+    textModel: 'gemini-3.5-flash-lite',
   },
 };
 
@@ -418,8 +418,8 @@ async function callAI(
       body: JSON.stringify({
         model: modelToUse,
         messages,
-        temperature: 0.1,
-        max_tokens: 4096,
+        reasoning_effort: 'none',
+        max_completion_tokens: 4096,
         response_format: buildResponseSchema(parseType),
       }),
       signal,
