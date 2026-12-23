@@ -141,7 +141,7 @@ final class FinanceSmsNotifications {
             .setAutoCancel(false)
             .setOnlyAlertOnce(false)
             .addAction(replyAction);
-        if (FinanceSmsParser.isTransferTransaction(item)) {
+        if (item.optBoolean("internalTransferCandidate", false)) {
             Intent addTransferRuleIntent = new Intent(context, MainActivity.class)
                 .setAction(FinanceSmsPlugin.ACTION_ADD_TRANSFER_RULE)
                 .addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP | Intent.FLAG_ACTIVITY_SINGLE_TOP)

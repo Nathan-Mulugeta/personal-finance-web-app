@@ -96,8 +96,10 @@ final class SmsQueueStore {
                 JSONObject item = queue.optJSONObject(i);
                 if (item == null || !id.equals(item.optString("id"))) continue;
                 String kind = item.optString("transactionKind");
-                if (!("purchase".equals(kind) || "unknown".equals(kind) || "cash_withdrawal".equals(kind))
-                    || FinanceSmsParser.isTransferTransaction(item) || item.optDouble("amount", 0) <= 0) {
+                if (!("purchase".equals(kind) || "unknown".equals(kind)
+                    || "cash_withdrawal".equals(kind) || "transfer".equals(kind))
+                    || item.optBoolean("internalTransferCandidate", false)
+                    || item.optDouble("amount", 0) <= 0) {
                     return false;
                 }
                 try {
@@ -158,7 +160,7 @@ final class SmsQueueStore {
         }
     }
 
-    static void completeMerchantResolution(Context context, String id, String merchant, boolean transfer) {
+    static void completeMerchantResolution(Context context, String id, String merchant, boolean internalTransfer) {
         synchronized (LOCK) {
             JSONArray queue = read(context);
             for (int i = 0; i < queue.length(); i++) {
@@ -166,7 +168,10 @@ final class SmsQueueStore {
                 if (item == null || !id.equals(item.optString("id"))) continue;
                 try {
                     item.put("merchantResolutionPending", false);
-                    if (transfer) item.put("transactionKind", "transfer");
+                    if (internalTransfer) {
+                        item.put("transactionKind", "transfer");
+                        item.put("internalTransferCandidate", true);
+                    }
                     if (merchant != null && !merchant.trim().isEmpty()) {
                         item.put("merchant", merchant.trim());
                         item.put("description", merchant.trim());

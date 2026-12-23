@@ -48,8 +48,7 @@ final class SmsTransferRuleStore {
     }
 
     static boolean isTransferCandidate(JSONObject item) {
-        String kind = item.optString("transactionKind");
-        return "transfer".equals(kind) || "purchase".equals(kind) || "unknown".equals(kind);
+        return item.optBoolean("internalTransferCandidate", false);
     }
 
     static void clear(Context context) {

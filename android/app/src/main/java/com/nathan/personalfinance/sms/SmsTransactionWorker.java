@@ -54,10 +54,13 @@ public class SmsTransactionWorker extends Worker {
             if (item.optBoolean("merchantResolutionPending", false)) {
                 String reason = cbeReason(item);
                 String merchant = "MB Transfer".equalsIgnoreCase(reason.trim()) ? "" : reason.trim();
-                boolean receiptIndicatesTransfer = isCbeTransferReason(reason);
-                SmsQueueStore.completeMerchantResolution(context, id, merchant, receiptIndicatesTransfer);
+                boolean receiptIndicatesInternalTransfer = isCbeInternalTransferReason(reason);
+                SmsQueueStore.completeMerchantResolution(context, id, merchant, receiptIndicatesInternalTransfer);
                 item.put("merchantResolutionPending", false);
-                if (receiptIndicatesTransfer) item.put("transactionKind", "transfer");
+                if (receiptIndicatesInternalTransfer) {
+                    item.put("transactionKind", "transfer");
+                    item.put("internalTransferCandidate", true);
+                }
                 if (!merchant.isEmpty()) {
                     item.put("merchant", merchant);
                     item.put("description", merchant);
@@ -626,9 +629,10 @@ public class SmsTransactionWorker extends Worker {
         }
     }
 
-    private boolean isCbeTransferReason(String reason) {
+    private boolean isCbeInternalTransferReason(String reason) {
         String normalized = reason == null ? "" : reason.toLowerCase(Locale.ROOT);
-        return normalized.contains("transfer") || normalized.matches("(?s).*\\btelebirr\\b.*");
+        return normalized.matches("(?s).*\\btelebirr\\b.*")
+            || normalized.matches("(?s).*\\b(?:own account|internal transfer|between own accounts)\\b.*");
     }
 
     private JSONArray transactionRowsFromResult(JSONObject result) {
