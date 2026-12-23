@@ -395,7 +395,9 @@ public class FinanceSmsPlugin extends Plugin {
 
     @PluginMethod
     public void setSmsCategorySuggestions(PluginCall call) {
-        SmsCategorySuggestionStore.setFrequentCategories(getContext(), call.getArray("categories"));
+        SmsCategorySuggestionStore.setFrequentCategories(
+            getContext(), call.getArray("categories"), call.getBoolean("customSelection", false)
+        );
         call.resolve();
     }
 

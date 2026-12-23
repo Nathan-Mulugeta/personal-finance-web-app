@@ -22,10 +22,8 @@ final class MerchantCategoryRuleStore {
     static String matchingCategoryId(Context context, JSONObject item) {
         if (item == null) return "";
         String kind = item.optString("transactionKind");
-        if (!("purchase".equals(kind) || "unknown".equals(kind))) return "";
-        if ("unknown".equals(kind) && item.optString("body").matches(
-            "(?is).*\\b(?:transferr?ed|transfer|received|withdraw(?:al|n)?)\\b.*"
-        )) return "";
+        if (!("purchase".equals(kind) || "unknown".equals(kind) || "cash_withdrawal".equals(kind))) return "";
+        if (FinanceSmsParser.isTransferTransaction(item)) return "";
         String merchant = normalize(item.optString("merchant", ""));
         if (merchant.isEmpty()) return "";
 

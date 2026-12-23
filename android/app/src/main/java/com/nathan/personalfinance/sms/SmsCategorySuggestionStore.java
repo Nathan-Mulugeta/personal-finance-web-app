@@ -19,7 +19,7 @@ final class SmsCategorySuggestionStore {
 
     private SmsCategorySuggestionStore() {}
 
-    static void setFrequentCategories(Context context, JSONArray categories) {
+    static void setFrequentCategories(Context context, JSONArray categories, boolean customSelection) {
         synchronized (LOCK) {
             JSONObject state = read(context);
             JSONArray saved = new JSONArray();
@@ -41,6 +41,7 @@ final class SmsCategorySuggestionStore {
             }
             try {
                 state.put("frequentCategories", saved);
+                state.put("customSelection", customSelection);
                 SecureStore.put(context, KEY, state.toString());
             } catch (Exception ignored) {}
         }
@@ -50,6 +51,15 @@ final class SmsCategorySuggestionStore {
         synchronized (LOCK) {
             JSONObject state = read(context);
             List<Choice> ranked = new ArrayList<>();
+            if (state.optBoolean("customSelection", false)) {
+                appendInConfiguredOrder(ranked, state.optJSONArray("frequentCategories"));
+                List<String> configured = new ArrayList<>();
+                for (Choice choice : ranked) {
+                    if (configured.size() >= MAX_CHOICES) break;
+                    configured.add(choice.name);
+                }
+                return configured;
+            }
             String merchantKey = MerchantCategoryRuleStore.normalize(item == null ? "" : item.optString("merchant"));
             JSONArray merchantHistory = state.optJSONArray("merchantHistory");
             if (!merchantKey.isEmpty() && merchantHistory != null) {
@@ -122,6 +132,14 @@ final class SmsCategorySuggestionStore {
         });
         for (JSONObject row : sorted) {
             addChoice(output, row.optString("categoryId"), row.optString("name"));
+        }
+    }
+
+    private static void appendInConfiguredOrder(List<Choice> output, JSONArray rows) {
+        if (rows == null) return;
+        for (int i = 0; i < rows.length(); i++) {
+            JSONObject row = rows.optJSONObject(i);
+            if (row != null) addChoice(output, row.optString("categoryId"), row.optString("name"));
         }
     }
 

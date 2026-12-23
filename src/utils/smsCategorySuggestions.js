@@ -1,4 +1,18 @@
 /** Build the category labels and usage counts cached for Android SMS replies. */
+export const SMS_CATEGORY_SUGGESTIONS_SETTING_KEY = 'SmsNotificationCategorySuggestions';
+
+export function parseSmsCategorySuggestionIds(value) {
+  if (!value) return [];
+  try {
+    const parsed = Array.isArray(value) ? value : JSON.parse(value);
+    return Array.isArray(parsed)
+      ? [...new Set(parsed.map((id) => String(id || '').trim()).filter(Boolean))].slice(0, 3)
+      : [];
+  } catch {
+    return [];
+  }
+}
+
 export function buildSmsCategorySuggestions(categories = [], transactions = []) {
   const activeCategories = categories.filter(
     (category) => category.status === 'Active',
@@ -49,7 +63,6 @@ export function buildSmsCategorySuggestions(categories = [], transactions = []) 
       second.lastUsed - first.lastUsed ||
       first.index - second.index,
     )
-    .slice(0, 80)
     .map((category) => ({
       categoryId: category.categoryId,
       name: category.name,

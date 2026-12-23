@@ -33,7 +33,11 @@ import {
   parseSmsTransferRules,
   SMS_TRANSFER_RULES_SETTING_KEY,
 } from '../../utils/smsTransferRules';
-import { buildSmsCategorySuggestions } from '../../utils/smsCategorySuggestions';
+import {
+  buildSmsCategorySuggestions,
+  parseSmsCategorySuggestionIds,
+  SMS_CATEGORY_SUGGESTIONS_SETTING_KEY,
+} from '../../utils/smsCategorySuggestions';
 
 /** Keep the Android background worker's encrypted session current. */
 export default function SmsSessionBridge({ onLaunchResolved }) {
@@ -57,10 +61,23 @@ export default function SmsSessionBridge({ onLaunchResolved }) {
     (!transferRulesSetting.user_id || transferRulesSetting.user_id === sessionUserId)
     ? transferRulesSetting.setting_value || ''
     : '';
+  const categorySuggestionSetting = settings.find(
+    (setting) => setting.setting_key === SMS_CATEGORY_SUGGESTIONS_SETTING_KEY,
+  );
+  const categorySuggestionSelectionValue = categorySuggestionSetting &&
+    (!categorySuggestionSetting.user_id || categorySuggestionSetting.user_id === sessionUserId)
+    ? categorySuggestionSetting.setting_value || ''
+    : '';
   const categorySuggestions = useMemo(
     () => buildSmsCategorySuggestions(categories, allTransactions),
     [categories, allTransactions],
   );
+  const selectedCategorySuggestions = useMemo(() => {
+    const byId = new Map(categorySuggestions.map((category) => [category.categoryId, category]));
+    return parseSmsCategorySuggestionIds(categorySuggestionSelectionValue)
+      .map((categoryId) => byId.get(categoryId))
+      .filter(Boolean);
+  }, [categorySuggestionSelectionValue, categorySuggestions]);
 
   useEffect(() => {
     if (!isAndroidNativeApp()) return undefined;
@@ -282,10 +299,14 @@ export default function SmsSessionBridge({ onLaunchResolved }) {
 
   useEffect(() => {
     if (!isAndroidNativeApp() || !categoriesInitialized || !transactionsInitialized || !sessionUserId) return;
-    setNativeSmsCategorySuggestions(categorySuggestions).catch(() => {
+    const customSelection = selectedCategorySuggestions.length > 0;
+    setNativeSmsCategorySuggestions(
+      customSelection ? selectedCategorySuggestions : categorySuggestions,
+      customSelection,
+    ).catch(() => {
       console.warn('Could not sync SMS category suggestions to this phone');
     });
-  }, [categoriesInitialized, categorySuggestions, sessionUserId, transactionsInitialized]);
+  }, [categoriesInitialized, categorySuggestions, selectedCategorySuggestions, sessionUserId, transactionsInitialized]);
 
   return null;
 }

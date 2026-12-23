@@ -54,8 +54,10 @@ public class SmsTransactionWorker extends Worker {
             if (item.optBoolean("merchantResolutionPending", false)) {
                 String reason = cbeReason(item);
                 String merchant = "MB Transfer".equalsIgnoreCase(reason.trim()) ? "" : reason.trim();
-                SmsQueueStore.completeMerchantResolution(context, id, merchant);
+                boolean receiptIndicatesTransfer = isCbeTransferReason(reason);
+                SmsQueueStore.completeMerchantResolution(context, id, merchant, receiptIndicatesTransfer);
                 item.put("merchantResolutionPending", false);
+                if (receiptIndicatesTransfer) item.put("transactionKind", "transfer");
                 if (!merchant.isEmpty()) {
                     item.put("merchant", merchant);
                     item.put("description", merchant);
@@ -622,6 +624,11 @@ public class SmsTransactionWorker extends Worker {
         } finally {
             if (connection != null) connection.disconnect();
         }
+    }
+
+    private boolean isCbeTransferReason(String reason) {
+        String normalized = reason == null ? "" : reason.toLowerCase(Locale.ROOT);
+        return normalized.contains("transfer") || normalized.matches("(?s).*\\btelebirr\\b.*");
     }
 
     private JSONArray transactionRowsFromResult(JSONObject result) {

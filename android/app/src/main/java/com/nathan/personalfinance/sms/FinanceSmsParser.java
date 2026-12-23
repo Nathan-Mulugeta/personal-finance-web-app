@@ -141,6 +141,15 @@ final class FinanceSmsParser {
         return result;
     }
 
+    static boolean isTransferTransaction(JSONObject item) {
+        if (item == null) return false;
+        if ("transfer".equals(item.optString("transactionKind"))) return true;
+        String body = item.optString("body", "");
+        return Pattern.compile(
+            "(?i)\\b(?:you have successfully transferred|successfully transferred|transferred ETB|transfer to account|account to account|interbank transfer)\\b"
+        ).matcher(body).find();
+    }
+
     private static Matcher match(String text, String expression) {
         return Pattern.compile(expression, Pattern.CASE_INSENSITIVE).matcher(text);
     }

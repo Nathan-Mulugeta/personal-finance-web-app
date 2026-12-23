@@ -38,9 +38,12 @@ export async function setNativeTransferRules(rules) {
   return FinanceSms.setTransferRules({ rules: rules || [] });
 }
 
-export async function setNativeSmsCategorySuggestions(categories) {
+export async function setNativeSmsCategorySuggestions(categories, customSelection = false) {
   if (!isAndroidNativeApp()) return;
-  return FinanceSms.setSmsCategorySuggestions({ categories: categories || [] });
+  return FinanceSms.setSmsCategorySuggestions({
+    categories: categories || [],
+    customSelection,
+  });
 }
 
 export async function categorizePendingSms(smsId, categoryId, merchant = '') {

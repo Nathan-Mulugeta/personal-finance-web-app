@@ -33,6 +33,7 @@ import { usePageRefresh } from '../hooks/usePageRefresh';
 import { persistor } from '../store';
 import RefreshIcon from '@mui/icons-material/Refresh';
 import SmsIntegrationPanel from '../components/native/SmsIntegrationPanel';
+import SmsCategorySuggestions from '../components/settings/SmsCategorySuggestions';
 import SmsMerchantCategoryRules from '../components/settings/SmsMerchantCategoryRules';
 import SmsTransferRules from '../components/settings/SmsTransferRules';
 
@@ -198,6 +199,7 @@ function Settings() {
         }
       />
       <SmsIntegrationPanel />
+      <SmsCategorySuggestions />
       <SmsMerchantCategoryRules
         launchRequest={merchantRuleLaunch}
         onLaunchHandled={clearMerchantRuleLaunch}
