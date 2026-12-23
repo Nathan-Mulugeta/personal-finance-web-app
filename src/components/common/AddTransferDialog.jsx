@@ -1,9 +1,10 @@
-import { useEffect, useState, useRef } from 'react';
+import { useEffect, useMemo, useState, useRef } from 'react';
 import { useDispatch, useSelector } from 'react-redux';
-import { useForm } from 'react-hook-form';
+import { Controller, useForm } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import {
   Alert,
+  Autocomplete,
   Box,
   Button,
   CircularProgress,
@@ -22,6 +23,7 @@ import ExpandMoreIcon from '@mui/icons-material/ExpandMore';
 import { format } from 'date-fns';
 import { currencyLabel } from '../../utils/currencyConversion';
 import { createTransfer } from '../../store/slices/transfersSlice';
+import { fetchExchangeRates } from '../../store/slices/exchangeRatesSlice';
 import { transferSchema } from '../../schemas/transferSchema';
 import { TRANSACTION_STATUSES } from '../../lib/api/transactions';
 import CategoryAutocomplete from './CategoryAutocomplete';
@@ -40,6 +42,12 @@ function AddTransferDialog({ open, onClose, initialValues = null }) {
   const { accounts } = useSelector((state) => state.accounts);
   const { categories } = useSelector((state) => state.categories);
   const accountMap = useSelector(selectAccountMap);
+  const {
+    exchangeRates,
+    isInitialized: exchangeRatesInitialized,
+    loading: exchangeRatesLoading,
+  } = useSelector((state) => state.exchangeRates);
+  const { transfers } = useSelector((state) => state.transfers);
   
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [actionError, setActionError] = useState(null);
@@ -52,6 +60,7 @@ function AddTransferDialog({ open, onClose, initialValues = null }) {
   const {
     register,
     handleSubmit,
+    control,
     formState: { errors },
     reset,
     setError,
@@ -80,6 +89,32 @@ function AddTransferDialog({ open, onClose, initialValues = null }) {
   const watchedToAmount = watch('toAmount');
   // Date + Status live behind "More options" (both default sensibly)
   const [showMore, setShowMore] = useState(false);
+
+  const recentRatePlatforms = useMemo(() => {
+    const records = [
+      ...(exchangeRates || []),
+      ...(transfers || []).map((transfer) => transfer.exchangeRate).filter(Boolean),
+    ];
+    const ordered = [...records].sort(
+      (first, second) => new Date(second?.date || 0).getTime() - new Date(first?.date || 0).getTime(),
+    );
+    const seen = new Set();
+    const values = [];
+    ordered.forEach((record) => {
+      const platform = String(record?.description || '').trim();
+      const key = platform.toLocaleLowerCase('en-US');
+      if (!platform || seen.has(key)) return;
+      seen.add(key);
+      values.push(platform);
+    });
+    return values.slice(0, 8);
+  }, [exchangeRates, transfers]);
+
+  useEffect(() => {
+    if (open && !exchangeRatesInitialized && !exchangeRatesLoading) {
+      dispatch(fetchExchangeRates());
+    }
+  }, [dispatch, exchangeRatesInitialized, exchangeRatesLoading, open]);
 
   // Helper function to check if both accounts have the same currency
   const isSameCurrency = () => {
@@ -432,13 +467,33 @@ function AddTransferDialog({ open, onClose, initialValues = null }) {
                 {/* Belongs to the rate, not the transactions: which service
                     the money was converted through */}
                 <Grid item xs={12}>
-                  <TextField
-                    fullWidth
-                    label="Platform used *"
-                    placeholder="e.g. Wise, CBE"
-                    {...register('ratePlatform')}
-                    error={!!errors.ratePlatform}
-                    helperText={errors.ratePlatform?.message}
+                  <Controller
+                    name="ratePlatform"
+                    control={control}
+                    render={({ field }) => (
+                      <Autocomplete
+                        freeSolo
+                        openOnFocus
+                        options={recentRatePlatforms}
+                        value={field.value || ''}
+                        onChange={(_, value) => field.onChange(value || '')}
+                        onInputChange={(_, value, reason) => {
+                          if (reason === 'input' || reason === 'clear') field.onChange(value);
+                        }}
+                        renderInput={(params) => (
+                          <TextField
+                            {...params}
+                            fullWidth
+                            label="Platform used *"
+                            placeholder="Choose a recent platform or type one"
+                            inputRef={field.ref}
+                            error={!!errors.ratePlatform}
+                            helperText={errors.ratePlatform?.message || 'Recent platforms appear first.'}
+                            onBlur={field.onBlur}
+                          />
+                        )}
+                      />
+                    )}
                   />
                 </Grid>
               </>

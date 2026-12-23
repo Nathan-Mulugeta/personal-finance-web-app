@@ -144,6 +144,8 @@ export async function createTransfer(transferData) {
       fromCurrency: fromAccount.currency,
       toCurrency: toAccount.currency,
       rate: finalToAmount / finalFromAmount,
+      description: ratePlatform || null,
+      date: transferDate.toISOString(),
     } : null,
     date: transferDate.toISOString(),
   }
