@@ -42,7 +42,6 @@ import ChatIcon from '@mui/icons-material/Chat';
 import MoreVertIcon from '@mui/icons-material/MoreVert';
 import ArrowForwardIcon from '@mui/icons-material/ArrowForward';
 import AccountBalanceIcon from '@mui/icons-material/AccountBalance';
-import AccountBalanceWalletOutlinedIcon from '@mui/icons-material/AccountBalanceWalletOutlined';
 import CheckCircleOutlineIcon from '@mui/icons-material/CheckCircleOutline';
 import ReportProblemOutlinedIcon from '@mui/icons-material/ReportProblemOutlined';
 import AddTransactionDialog from '../components/common/AddTransactionDialog';
@@ -96,7 +95,6 @@ function Home({ quickAddExpense = false, quickTextEntry = false }) {
   const [shortcutDraftIds, setShortcutDraftIds] = useState([]);
   const [shortcutSearchQuery, setShortcutSearchQuery] = useState('');
   const [isSavingShortcuts, setIsSavingShortcuts] = useState(false);
-  const [balancesExpanded, setBalancesExpanded] = useState(false);
   const searchInputRef = useRef(null);
   const hasOpenedQuickAddRef = useRef(false);
   // Let the section headers host the transaction-list multi-select toggle so
@@ -117,18 +115,6 @@ function Home({ quickAddExpense = false, quickTextEntry = false }) {
   const { latestBalances, lastCheck: reconciliationCheck } = useSelector(
     (state) => state.reconciliation,
   );
-  const balanceAccounts = useMemo(
-    () => (accounts || []).filter((account) => account.status === 'Active'),
-    [accounts],
-  );
-  const balanceTotals = useMemo(() => {
-    const totals = new Map();
-    balanceAccounts.forEach((account) => {
-      const currency = account.currency || 'USD';
-      totals.set(currency, (totals.get(currency) || 0) + Number(account.current_balance ?? account.opening_balance ?? 0));
-    });
-    return [...totals.entries()].sort(([a], [b]) => a.localeCompare(b));
-  }, [balanceAccounts]);
   const reconciliationRows = useMemo(() => {
     const requiredAccounts = [
       { name: 'CBE', provider: 'CBE' },
@@ -691,36 +677,6 @@ function Home({ quickAddExpense = false, quickTextEntry = false }) {
         parsedData={aiParsedData}
         isReceipt={isReceiptParsing}
       />
-
-      {!isSearching && balanceAccounts.length > 0 && (
-        <Box sx={{ mb: { xs: 1.5, sm: 2 }, border: '1px solid', borderColor: 'divider',
-          borderRadius: 3, bgcolor: 'background.paper', flexShrink: 0 }}>
-          <Box component="button" type="button" onClick={() => setBalancesExpanded((open) => !open)}
-            aria-expanded={balancesExpanded}
-            sx={{ display: 'flex', alignItems: 'center', gap: 1.5, width: '100%', textAlign: 'left',
-              border: 0, bgcolor: 'transparent', color: 'text.primary', cursor: 'pointer',
-              px: { xs: 1.5, sm: 2 }, py: { xs: 1, sm: 1.5 }, borderRadius: 3 }}>
-            <AccountBalanceWalletOutlinedIcon sx={{ color: 'primary.main', flexShrink: 0 }} />
-            <Box sx={{ flex: 1, minWidth: 0 }}>
-              <Typography variant="caption" color="text.secondary">Account balances · {balanceAccounts.length} accounts</Typography>
-              <Typography sx={{ fontWeight: 700, fontSize: { xs: '1.05rem', sm: '1.35rem' }, overflowWrap: 'anywhere' }}>
-                {balanceTotals.map(([currency, amount]) => formatCurrency(amount, currency)).join(' · ')}
-              </Typography>
-            </Box>
-            <ArrowForwardIcon sx={{ fontSize: 20, color: 'text.secondary', transform: balancesExpanded ? 'rotate(-90deg)' : 'rotate(90deg)' }} />
-          </Box>
-          {balancesExpanded && <Box sx={{ px: { xs: 1.5, sm: 2 }, pb: 1, maxHeight: 180, overflowY: 'auto' }}>
-            {balanceAccounts.map((account) => <Box key={account.account_id} sx={{ display: 'flex', justifyContent: 'space-between',
-              gap: 1, py: 0.75, borderTop: '1px solid', borderColor: 'divider' }}>
-              <Typography variant="body2" sx={{ overflowWrap: 'anywhere' }}>{account.name}</Typography>
-              <Typography variant="body2" sx={{ fontWeight: 600, textAlign: 'right' }}>
-                {formatCurrency(Number(account.current_balance ?? account.opening_balance ?? 0), account.currency)}
-              </Typography>
-            </Box>)}
-            <Button size="small" onClick={() => navigate('/accounts')} sx={{ textTransform: 'none' }}>Manage accounts</Button>
-          </Box>}
-        </Box>
-      )}
 
       {/* Search Bar */}
       <Box sx={{ mb: { xs: 1, sm: 3 } }}>
