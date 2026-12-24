@@ -1,4 +1,4 @@
-import { useEffect, useState, useMemo, useCallback, memo } from 'react';
+import { useEffect, useState, useMemo, useCallback, memo, Fragment } from 'react';
 import { useDispatch, useSelector } from 'react-redux';
 import {
   selectAccountNameGetter,
@@ -21,6 +21,7 @@ import {
   IconButton,
   InputLabel,
   MenuItem,
+  Menu,
   Select,
   Table,
   TableBody,
@@ -46,6 +47,8 @@ import ChevronRightIcon from '@mui/icons-material/ChevronRight';
 import TodayIcon from '@mui/icons-material/Today';
 import SwapHorizIcon from '@mui/icons-material/SwapHoriz';
 import ChecklistIcon from '@mui/icons-material/Checklist';
+import MoreVertIcon from '@mui/icons-material/MoreVert';
+import EditOutlinedIcon from '@mui/icons-material/EditOutlined';
 import {
   bulkDeleteTransactions as bulkDeleteTransactionsThunk,
   deleteTransaction,
@@ -114,6 +117,7 @@ const MobileTransactionRow = memo(function MobileTransactionRow({
   onEdit,
   onDelete,
 }) {
+  const [menuAnchor, setMenuAnchor] = useState(null);
   const description = transaction.description || '';
   const inline = useInlineEdit();
   // In selection mode, field taps must bubble to the row (toggle select), so
@@ -301,10 +305,10 @@ const MobileTransactionRow = memo(function MobileTransactionRow({
       {!(selectionMode || isBulkDeleting) && (
         <IconButton
           size="small"
-          aria-label="Delete transaction"
+          aria-label="Transaction actions"
           onClick={(event) => {
             event.stopPropagation();
-            onDelete(transaction);
+            setMenuAnchor(event.currentTarget);
           }}
           sx={{
             alignSelf: 'center',
@@ -314,9 +318,17 @@ const MobileTransactionRow = memo(function MobileTransactionRow({
             '&:hover': { color: 'google.red' },
           }}
         >
-          <DeleteOutlineIcon sx={{ fontSize: 20 }} />
+          <MoreVertIcon sx={{ fontSize: 20 }} />
         </IconButton>
       )}
+      <Menu anchorEl={menuAnchor} open={!!menuAnchor} onClose={() => setMenuAnchor(null)}>
+        <MenuItem onClick={(event) => { event.stopPropagation(); setMenuAnchor(null); onEdit(transaction); }}>
+          <EditOutlinedIcon fontSize="small" sx={{ mr: 1 }} /> Edit transaction
+        </MenuItem>
+        <MenuItem onClick={(event) => { event.stopPropagation(); setMenuAnchor(null); onDelete(transaction); }}>
+          <DeleteOutlineIcon fontSize="small" sx={{ mr: 1 }} /> Delete transaction
+        </MenuItem>
+      </Menu>
     </Box>
   );
 });
@@ -466,6 +478,20 @@ const MobileTransferRow = memo(function MobileTransferRow({
 
 // How many list rows render initially and per "Show more" click
 const RENDER_CHUNK = 100;
+
+const itemDate = (item) => item.data.date || item.data.transferOut?.date || item.data.transferIn?.date;
+const dayKey = (item) => {
+  try { return format(parseISO(itemDate(item)), 'yyyy-MM-dd'); } catch { return 'unknown'; }
+};
+const dayHeading = (item) => {
+  try {
+    const date = parseISO(itemDate(item));
+    if (isToday(date)) return 'Today';
+    if (isSameDay(date, subDays(new Date(), 1))) return 'Yesterday';
+    return format(date, 'EEEE, MMM d, yyyy');
+  } catch { return 'Date unavailable'; }
+};
+const startsDay = (items, index) => index === 0 || dayKey(items[index]) !== dayKey(items[index - 1]);
 
 function Transactions() {
   const dispatch = useDispatch();
@@ -775,36 +801,16 @@ function Transactions() {
     });
   }, []);
 
-  // Calculate expense aggregation by currency for selected date
-  const calculateExpensesByCurrency = () => {
-    const selectedDateStr = format(selectedDate, 'yyyy-MM-dd');
-    const dateTransactions = transactions.filter((t) => {
-      // Parse transaction date (now a timestamp) and extract date portion
-      let transactionDateStr;
-      try {
-        const transactionDate = parseISO(t.date);
-        transactionDateStr = format(transactionDate, 'yyyy-MM-dd');
-      } catch {
-        // Fallback for date-only strings (backward compatibility)
-        transactionDateStr = t.date.split('T')[0];
-      }
-      return (
-        transactionDateStr === selectedDateStr &&
-        (t.type === 'Expense' || t.type === 'Transfer Out')
-      );
+  const activityTotals = useMemo(() => {
+    const totals = { Income: new Map(), Expense: new Map() };
+    transactions.forEach((transaction) => {
+      if (transaction.status === 'Cancelled' || !totals[transaction.type]) return;
+      const bucket = totals[transaction.type];
+      const currency = transaction.currency || 'USD';
+      bucket.set(currency, (bucket.get(currency) || 0) + Math.abs(Number(transaction.amount) || 0));
     });
-
-    const expensesByCurrency = {};
-    dateTransactions.forEach((t) => {
-      const currency = t.currency;
-      if (!expensesByCurrency[currency]) {
-        expensesByCurrency[currency] = 0;
-      }
-      expensesByCurrency[currency] += Math.abs(t.amount);
-    });
-
-    return expensesByCurrency;
-  };
+    return totals;
+  }, [transactions]);
 
   // Combine transactions and transfers for display
   const combinedItems = useMemo(() => {
@@ -1162,82 +1168,19 @@ function Transactions() {
             </Box>
           )}
           <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.75, minWidth: 0 }}>
-        <Typography
-          variant="body2"
-          color="text.secondary"
-          sx={{
-            fontSize: '0.8125rem',
-            // Give the selection cluster the room on this row while selecting
-            display: selectionMode ? 'none' : 'block',
-          }}
-        >
-          {(() => {
-            // Calculate total expenses
-            const expensesByCurrency = calculateExpensesByCurrency();
-            const totalParts = Object.entries(expensesByCurrency).map(
-              ([currency, total]) => formatCurrency(total, currency)
-            );
-            const totalStr =
-              totalParts.length > 0
-                ? `Total: ${totalParts.join(', ')}`
-                : 'Total: 0';
-
-            // Count filtered transfers (same logic as combinedItems)
-            let transferCount = 0;
-            if (showTransfers && transfers && Array.isArray(transfers)) {
-              transfers.forEach((transfer) => {
-                const transferDate =
-                  transfer.date ||
-                  transfer.transferOut?.date ||
-                  transfer.transferIn?.date;
-                // Check if transfer matches current date filter
-                if (filters.startDate && filters.endDate) {
-                  // Skip transfers with no date or invalid date
-                  if (
-                    !transferDate ||
-                    typeof transferDate !== 'string' ||
-                    transferDate.trim() === ''
-                  ) {
-                    return;
-                  }
-
-                  // Normalize dates to YYYY-MM-DD format for comparison (handle dates with time components)
-                  const normalizedTransferDate = transferDate
-                    .split('T')[0]
-                    .trim();
-                  const normalizedStartDate = filters.startDate
-                    .split('T')[0]
-                    .trim();
-                  const normalizedEndDate = filters.endDate
-                    .split('T')[0]
-                    .trim();
-
-                  // Validate normalized dates are in correct format (YYYY-MM-DD)
-                  if (!/^\d{4}-\d{2}-\d{2}$/.test(normalizedTransferDate)) {
-                    return; // Skip invalid date formats
-                  }
-
-                  // Skip transfers outside date range
-                  if (
-                    normalizedTransferDate < normalizedStartDate ||
-                    normalizedTransferDate > normalizedEndDate
-                  ) {
-                    return;
-                  }
-                }
-                transferCount++;
-              });
-            }
-
-            const totalItemCount = transactions.length + transferCount;
-            const countStr =
-              totalItemCount === 0
-                ? 'No items'
-                : `${totalItemCount} item${totalItemCount !== 1 ? 's' : ''}`;
-
-            return `${totalStr} • ${countStr}`;
-          })()}
-        </Typography>
+          <Box sx={{ display: selectionMode ? 'none' : 'flex', flexWrap: 'wrap', gap: 1.5 }}>
+            {['Income', 'Expense'].map((type) => (
+              <Box key={type} sx={{ minWidth: 0 }}>
+                <Typography variant="caption" color="text.secondary">{type === 'Income' ? 'Income' : 'Expenses'}</Typography>
+                <Typography variant="body2" sx={{ fontWeight: 700, color: type === 'Income' ? 'google.green' : 'google.red' }}>
+                  {[...activityTotals[type]].map(([currency, amount]) => formatCurrency(amount, currency)).join(' · ') || '—'}
+                </Typography>
+              </Box>
+            ))}
+            <Typography variant="caption" color="text.secondary" sx={{ alignSelf: 'center' }}>
+              {combinedItems.length} {combinedItems.length === 1 ? 'item' : 'items'}
+            </Typography>
+          </Box>
           <IconButton
             onClick={() =>
               selectionMode ? exitSelectionMode() : setSelectionMode(true)
@@ -1491,7 +1434,13 @@ function Transactions() {
               width: '100%',
             }}
           >
-            {visibleItems.map((item) => {
+            {visibleItems.map((item, index) => {
+              const heading = startsDay(visibleItems, index) && (
+                <Typography variant="caption" sx={{ display: 'block', pt: 1.5, pb: 0.75, px: 0.5,
+                  fontWeight: 700, color: 'text.secondary', letterSpacing: 0.3 }}>
+                  {dayHeading(item)}
+                </Typography>
+              );
               if (item.type === 'transfer') {
                 const transfer = item.data;
                 const transferId = `transfer-${
@@ -1502,7 +1451,7 @@ function Transactions() {
                 const isSelected = selectedItems.has(transferId);
 
                 return (
-                  <MobileTransferRow
+                  <Fragment key={transferId}>{heading}<MobileTransferRow
                     key={transferId}
                     transfer={transfer}
                     transferId={transferId}
@@ -1511,7 +1460,7 @@ function Transactions() {
                     getAccountName={getAccountName}
                     getAccountCurrency={getAccountCurrency}
                     onSelect={handleItemSelect}
-                  />
+                  /></Fragment>
                 );
               } else {
                 const transaction = item.data;
@@ -1520,7 +1469,7 @@ function Transactions() {
                 );
 
                 return (
-                  <MobileTransactionRow
+                  <Fragment key={transaction.transaction_id}>{heading}<MobileTransactionRow
                     key={transaction.transaction_id}
                     transaction={transaction}
                     isSelected={isSelected}
@@ -1533,7 +1482,7 @@ function Transactions() {
                     onSelect={handleItemSelect}
                     onEdit={handleEditTransaction}
                     onDelete={setDeleteTarget}
-                  />
+                  /></Fragment>
                 );
               }
             })}
@@ -1579,7 +1528,11 @@ function Transactions() {
                 </TableRow>
               </TableHead>
               <TableBody>
-                {visibleItems.map((item) => {
+                {visibleItems.map((item, index) => {
+                  const heading = startsDay(visibleItems, index) && <TableRow>
+                    <TableCell colSpan={selectionMode ? 7 : 6} sx={{ bgcolor: 'background.default',
+                      color: 'text.secondary', fontWeight: 700, py: 0.75 }}>{dayHeading(item)}</TableCell>
+                  </TableRow>;
                   if (item.type === 'transfer') {
                     const transfer = item.data;
                     const transferOut = transfer.transferOut;
@@ -1594,7 +1547,7 @@ function Transactions() {
                     const isSelected = selectedItems.has(transferId);
 
                     return (
-                      <TableRow
+                      <Fragment key={transferId}>{heading}<TableRow
                         key={transferId}
                         hover
                         selected={isSelected}
@@ -1744,7 +1697,7 @@ function Transactions() {
                           </Box>
                         </TableCell>
                         <TableCell padding="none" />
-                      </TableRow>
+                      </TableRow></Fragment>
                     );
                   } else {
                     const transaction = item.data;
@@ -1767,7 +1720,7 @@ function Transactions() {
                     })();
 
                     return (
-                      <TableRow
+                      <Fragment key={transaction.transaction_id}>{heading}<TableRow
                         key={transaction.transaction_id}
                         hover
                         selected={isSelected}
@@ -1952,7 +1905,7 @@ function Transactions() {
                             </IconButton>
                           )}
                         </TableCell>
-                      </TableRow>
+                      </TableRow></Fragment>
                     );
                   }
                 })}

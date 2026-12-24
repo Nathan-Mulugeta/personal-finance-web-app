@@ -151,9 +151,9 @@ export async function recordPayment(recordId, paymentData) {
   const user = await getCurrentUser()
   if (!user) throw new Error('User not authenticated')
 
-  const { amount, notes = '' } = paymentData
+  const { amount, notes = '', accountId } = paymentData
 
-  if (amount === undefined || amount <= 0) {
+  if (!Number.isFinite(amount) || amount <= 0) {
     throw new Error('Payment amount is required and must be positive')
   }
 
@@ -166,11 +166,28 @@ export async function recordPayment(recordId, paymentData) {
   if (record.status !== 'Active') {
     throw new Error('Can only record payments for active records')
   }
+  if (amount > Number(record.remaining_amount)) {
+    throw new Error('Payment cannot exceed the remaining balance')
+  }
 
   // Get original transaction to get account and category
   const originalTransaction = await transactionsApi.getTransactionById(record.original_transaction_id)
   if (!originalTransaction) {
     throw new Error('Original transaction not found')
+  }
+
+  const paymentAccountId = accountId || originalTransaction.account_id
+  const { data: paymentAccount, error: accountError } = await supabase
+    .from('accounts')
+    .select('account_id, currency, status')
+    .eq('user_id', user.id)
+    .eq('account_id', paymentAccountId)
+    .single()
+  if (accountError || !paymentAccount || paymentAccount.status !== 'Active') {
+    throw new Error('Choose an active payment account')
+  }
+  if (paymentAccount.currency?.toUpperCase() !== record.currency?.toUpperCase()) {
+    throw new Error('Payment account must use the same currency as the record')
   }
 
   // Get settings to determine payment category
@@ -193,7 +210,7 @@ export async function recordPayment(recordId, paymentData) {
 
   // Create payment transaction
   const paymentTransaction = await transactionsApi.createTransaction({
-    accountId: originalTransaction.account_id,
+    accountId: paymentAccountId,
     categoryId: paymentCategoryId || null,
     amount: record.type === 'Borrowing' ? -Math.abs(amount) : Math.abs(amount), // Negative for borrowing payment, positive for lending payment
     currency: record.currency,
