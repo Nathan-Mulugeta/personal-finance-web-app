@@ -3,9 +3,7 @@ import { useDispatch, useSelector } from 'react-redux';
 import { useNavigate } from 'react-router-dom';
 import {
   Alert,
-  Accordion,
-  AccordionDetails,
-  AccordionSummary,
+  Collapse,
   Box,
   Button,
   Card,
@@ -25,7 +23,6 @@ import AccountBalanceIcon from '@mui/icons-material/AccountBalance';
 import CheckCircleOutlineIcon from '@mui/icons-material/CheckCircleOutline';
 import RefreshIcon from '@mui/icons-material/Refresh';
 import ReportProblemOutlinedIcon from '@mui/icons-material/ReportProblemOutlined';
-import ExpandMoreIcon from '@mui/icons-material/ExpandMore';
 import PageHeader from '../components/common/PageHeader';
 import {
   getLatestBankBalances,
@@ -94,6 +91,7 @@ function Reconciliation() {
   const [isSaving, setIsSaving] = useState(false);
   const [error, setError] = useState('');
   const [pendingAdjustment, setPendingAdjustment] = useState(null);
+  const [expandedActivity, setExpandedActivity] = useState(null);
   const editedRows = useRef(new Set());
 
   const snapshots = useMemo(() => {
@@ -336,219 +334,111 @@ function Reconciliation() {
 
   return (
     <Box>
-      <PageHeader title="Reconcile balances" />
-      <Box sx={{ mb: 2.5, p: { xs: 2, sm: 2.5 }, border: '1px solid', borderColor: 'divider',
-        borderRadius: 3, bgcolor: 'background.paper' }}>
-        <Stack direction="row" spacing={1} alignItems="center" sx={{ mb: 1 }}>
+      <PageHeader title="Reconcile balances" sx={{ mb: 1 }} />
+      <Box sx={{ mb: 1.25, display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 1 }}>
+        <Stack direction="row" spacing={0.75} alignItems="center" sx={{ minWidth: 0 }}>
           {differences.length || comparedCount < ACCOUNT_ROWS.length
-            ? <ReportProblemOutlinedIcon color="warning" /> : <CheckCircleOutlineIcon color="success" />}
-          <Typography variant="h6" sx={{ fontWeight: 600 }}>
-            {differences.length ? `${differences.length} account${differences.length === 1 ? '' : 's'} with differences`
-              : comparedCount === ACCOUNT_ROWS.length ? 'All balances match' : 'Check incomplete'}
+            ? <ReportProblemOutlinedIcon color="warning" fontSize="small" />
+            : <CheckCircleOutlineIcon color="success" fontSize="small" />}
+          <Typography variant="body2" sx={{ fontWeight: 600 }}>
+            {differences.length ? `${differences.length} with differences`
+              : comparedCount === ACCOUNT_ROWS.length ? 'All balances match' : `${matchedCount}/${ACCOUNT_ROWS.length} matched`}
           </Typography>
         </Stack>
-        <Typography variant="body2" color="text.secondary" sx={{ mb: 1.5 }}>
-          {matchedCount} of {ACCOUNT_ROWS.length} accounts match · {comparedCount} compared
-        </Typography>
-        <LinearProgress variant="determinate" value={matchedCount / ACCOUNT_ROWS.length * 100}
-          color={differences.length ? 'warning' : 'success'} sx={{ height: 6, borderRadius: 3, mb: 2 }} />
-        {lastCheck?.checkedAt && <Typography variant="caption" color="text.secondary" sx={{ display: 'block', mb: 1.5 }}>
-          Last saved check · {receivedLabel(timestampMillis(lastCheck.checkedAt))}
-        </Typography>}
-        <Stack direction="row" spacing={1} flexWrap="wrap" useFlexGap>
-            <Button
-              onClick={saveCurrentCheck}
-              disabled={!canSaveCheck || isSaving}
-              variant="contained"
-            >
-              Save check
-            </Button>
-            <Button
-              onClick={() => refresh(true)}
-              disabled={isRefreshing}
-              startIcon={isRefreshing ? <CircularProgress size={16} /> : <RefreshIcon />}
-            >
-              Refresh
-            </Button>
-        </Stack>
+        <Button size="small" onClick={() => refresh(true)} disabled={isRefreshing}
+          startIcon={isRefreshing ? <CircularProgress size={14} /> : <RefreshIcon fontSize="small" />}
+          sx={{ textTransform: 'none', minWidth: 'auto' }}>Refresh</Button>
       </Box>
+      <LinearProgress variant="determinate" value={matchedCount / ACCOUNT_ROWS.length * 100}
+        color={differences.length ? 'warning' : 'success'} sx={{ height: 4, borderRadius: 2, mb: 1.5 }} />
 
-      <Typography color="text.secondary" sx={{ mb: 2.5 }}>
-        Compare the balance in Finance with your bank SMS or cash count. Review recent activity before recording an adjustment. Saved differences appear on Home and trigger a daily reminder around 10 PM.
-      </Typography>
+      {error && <Alert severity="error" sx={{ mb: 1 }}>{error}</Alert>}
+      {(!incomeAdjustmentCategoryId || !expenseAdjustmentCategoryId) && differences.length > 0 &&
+        <Alert severity="warning" sx={{ mb: 1 }}>Set adjustment categories in Settings to record corrections.</Alert>}
+      {!ACCOUNT_ROWS.every((row) => accountsByName.has(row.name.toLowerCase())) &&
+        <Alert severity="warning" sx={{ mb: 1 }}>Check that CBE, Telebirr and Cash are active in Accounts.</Alert>}
 
-      {error && <Alert severity="error" sx={{ mb: 2 }}>{error}</Alert>}
-
-      {!isAndroidNativeApp() && (
-        <Alert severity="info" sx={{ mb: 2 }}>
-          CBE and Telebirr SMS balances are available in the Android app. You can still enter their balances manually here.
-        </Alert>
-      )}
-
-      {(!incomeAdjustmentCategoryId || !expenseAdjustmentCategoryId) && (
-        <Alert severity="warning" sx={{ mb: 2 }}>
-          Configure both adjustment categories in Settings before recording balance adjustments.
-        </Alert>
-      )}
-
-      {!['CBE', 'Telebirr', 'Cash'].every((name) => accountsByName.has(name.toLowerCase())) && (
-        <Alert severity="warning" sx={{ mb: 2 }}>
-          Reconciliation needs active accounts named CBE, Telebirr, and Cash. Check the account names on the Accounts page.
-        </Alert>
-      )}
-
-      <Stack spacing={1.5}>
+      <Stack spacing={1}>
         {ACCOUNT_ROWS.map((row) => {
-          const { account, rawObserved, observed, ledger, difference } = getRowState(row);
+          const { account, rawObserved, ledger, difference } = getRowState(row);
           const snapshot = row.provider ? snapshots[row.provider] : null;
-          const observationDiffersFromSms = row.provider && snapshot && observed != null &&
-            observed !== Number(snapshot.balance);
-          const snapshotTime = snapshot?.receivedAt ? Number(snapshot.receivedAt) : null;
-          const snapshotIsOld = snapshotTime && Date.now() - snapshotTime > 24 * 60 * 60 * 1000;
+          const edited = editedRows.current.has(row.name);
           const balanced = difference != null && Math.abs(difference) < 0.01;
-          const adjustmentCategoryId = difference > 0
-            ? incomeAdjustmentCategoryId
-            : expenseAdjustmentCategoryId;
+          const adjustmentCategoryId = difference > 0 ? incomeAdjustmentCategoryId : expenseAdjustmentCategoryId;
+          const sourceLabel = edited ? 'Manual entry' : snapshot?.receivedAt
+            ? `SMS · ${receivedLabel(snapshot.receivedAt)}` : row.provider ? 'Enter balance manually' : 'Count your cash';
 
           return (
-            <Card key={row.name} variant="outlined">
-              <CardContent sx={{ '&:last-child': { pb: 2 } }}>
-                <Stack
-                  direction={{ xs: 'column', sm: 'row' }}
-                  spacing={2}
-                  alignItems={{ sm: 'center' }}
-                >
-                  <Box sx={{ flex: 1, minWidth: 0 }}>
-                    <Stack direction="row" spacing={1} alignItems="center" sx={{ mb: 0.5 }}>
-                      <AccountBalanceIcon color="primary" fontSize="small" />
-                      <Typography variant="h6">{row.name}</Typography>
-                      {difference != null && (
-                        <Chip
-                          size="small"
-                          color={balanced ? 'success' : 'warning'}
-                          icon={balanced ? <CheckCircleOutlineIcon /> : <ReportProblemOutlinedIcon />}
-                          label={balanced ? 'Balanced' : 'Difference'}
-                        />
-                      )}
-                    </Stack>
+            <Card key={row.name} variant="outlined" sx={{ borderRadius: 2,
+              borderColor: difference != null && !balanced ? 'warning.main' : 'divider' }}>
+              <CardContent sx={{ p: 1.25, '&:last-child': { pb: 1.25 } }}>
+                <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, mb: 0.75 }}>
+                  <AccountBalanceIcon color="primary" sx={{ fontSize: 19 }} />
+                  <Typography sx={{ fontWeight: 600, flex: 1 }}>{row.name}</Typography>
+                  <Chip size="small" variant="outlined"
+                    color={difference == null ? 'default' : balanced ? 'success' : 'warning'}
+                    label={difference == null ? 'Pending' : balanced ? 'Matched' : formatCurrency(difference, account?.currency || 'ETB')}
+                    sx={{ height: 24, fontWeight: 600 }} />
+                </Box>
+                <Box sx={{ display: 'grid', gridTemplateColumns: 'minmax(0, 1fr) minmax(0, 1fr)', gap: 1.5, alignItems: 'center' }}>
+                  <Box sx={{ minWidth: 0 }}>
                     <Typography variant="caption" color="text.secondary">Finance balance</Typography>
-                    <Typography sx={{ fontWeight: 700, fontSize: '1.2rem' }}>
-                      {account ? formatCurrency(ledger, account.currency) : 'Account not found'}
+                    <Typography sx={{ fontWeight: 700, fontSize: { xs: '1rem', sm: '1.15rem' }, overflowWrap: 'anywhere' }}>
+                      {account ? formatCurrency(ledger, account.currency) : 'Not found'}
                     </Typography>
-                    {row.provider && snapshot?.receivedAt && (
-                      <Stack direction="row" spacing={1} alignItems="center" sx={{ mt: 0.5 }}>
-                        <Typography variant="caption" color="text.secondary">
-                          SMS received {receivedLabel(snapshot.receivedAt)}
-                        </Typography>
-                        {snapshotIsOld && <Chip size="small" color="warning" label="Over 24 hours old" />}
-                      </Stack>
-                    )}
                   </Box>
-
-                  <TextField
-                    label={row.provider ? 'Reported balance' : 'Cash counted'}
-                    value={rawObserved}
+                  <TextField label={row.provider ? 'Bank balance' : 'Cash counted'} value={rawObserved}
                     onChange={(event) => {
                       editedRows.current.add(row.name);
-                      setObservedBalances((current) => ({
-                        ...current,
-                        [row.name]: event.target.value,
-                      }));
+                      setObservedBalances((current) => ({ ...current, [row.name]: event.target.value }));
                     }}
-                    type="number"
-                    size="small"
-                    inputProps={{ min: 0, step: '0.01', inputMode: 'decimal' }}
-                    helperText={row.provider
-                      ? !snapshot
-                        ? 'Enter manually or wait for a balance SMS'
-                        : observationDiffersFromSms
-                          ? 'Using your edited value'
-                          : 'Prefilled from the latest balance SMS'
-                      : 'Enter a cash count before saving the check'}
-                    sx={{ width: { xs: '100%', sm: 210 } }}
-                  />
-
-                  <Box sx={{ minWidth: { sm: 150 }, textAlign: { sm: 'right' } }}>
-                    <Typography variant="caption" color="text.secondary">Difference</Typography>
-                    <Typography
-                      variant="h6"
-                      color={balanced ? 'success.main' : difference == null ? 'text.secondary' : 'warning.main'}
-                    >
-                      {difference == null ? '—' : formatCurrency(difference, account?.currency || 'ETB')}
-                    </Typography>
-                  </Box>
-
-                  {!balanced && difference != null && <Button
-                    variant="outlined"
-                    disabled={!account || difference == null || balanced || !adjustmentCategoryId || isSaving}
-                    onClick={() => openAdjustment(row)}
-                    sx={{ flexShrink: 0 }}
-                  >
-                    Review adjustment
-                  </Button>}
-                </Stack>
-                {row.provider && snapshot && editedRows.current.has(row.name) && (
-                  <Button size="small" onClick={() => {
+                    type="number" size="small" fullWidth
+                    inputProps={{ min: 0, step: '0.01', inputMode: 'decimal' }} />
+                </Box>
+                <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 0.5, mt: 0.5 }}>
+                  <Typography variant="caption" color="text.secondary" sx={{ flex: 1 }}>{sourceLabel}</Typography>
+                  {snapshot && edited && <Button size="small" onClick={() => {
                     editedRows.current.delete(row.name);
                     setObservedBalances((current) => ({ ...current, [row.name]: String(snapshot.balance) }));
-                  }} sx={{ textTransform: 'none', mt: 0.5 }}>
-                    Use latest SMS balance
+                  }} sx={{ minWidth: 0, textTransform: 'none', py: 0 }}>Use SMS</Button>}
+                  {!balanced && difference != null && <Button size="small" disabled={!account || !adjustmentCategoryId || isSaving}
+                    onClick={() => openAdjustment(row)} sx={{ textTransform: 'none', py: 0 }}>Adjust</Button>}
+                  <Button size="small" onClick={() => setExpandedActivity((current) => current === row.name ? null : row.name)}
+                    aria-expanded={expandedActivity === row.name} sx={{ textTransform: 'none', py: 0 }}>
+                    Activity
                   </Button>
-                )}
-                <Accordion
-                  disableGutters
-                  elevation={0}
-                  sx={{ mt: 1, '&:before': { display: 'none' } }}
-                >
-                  <AccordionSummary expandIcon={<ExpandMoreIcon />} sx={{ px: 0, minHeight: 40 }}>
-                    <Typography variant="body2" color="text.secondary">
-                      Review recent transactions ({(recentTransactions[row.name] || []).length})
-                    </Typography>
-                  </AccordionSummary>
-                  <AccordionDetails sx={{ px: 0, pt: 0 }}>
-                    {(recentTransactions[row.name] || []).length === 0 ? (
-                      <Typography variant="body2" color="text.secondary">
-                        No recent transactions were found for this account.
-                      </Typography>
-                    ) : (
-                      <Stack spacing={1}>
-                        {recentTransactions[row.name].map((transaction) => {
-                          const categoryName = categoriesById.get(transaction.category_id)?.name;
+                </Box>
+                <Collapse in={expandedActivity === row.name}>
+                  <Box sx={{ pt: 1 }}>
+                  {(recentTransactions[row.name] || []).length === 0
+                        ? <Typography variant="body2" color="text.secondary">No recent transactions found.</Typography>
+                        : <Stack spacing={0.75}>{recentTransactions[row.name].map((transaction) => {
                           const date = new Date(transaction.date);
-                          return (
-                            <Stack
-                              key={transaction.transaction_id}
-                              direction="row"
-                              spacing={1}
-                              justifyContent="space-between"
-                              alignItems="center"
-                            >
-                              <Box sx={{ minWidth: 0 }}>
-                                <Typography variant="body2" noWrap>
-                                  {transaction.description || categoryName || transaction.type}
-                                </Typography>
-                                <Typography variant="caption" color="text.secondary">
-                                  {Number.isNaN(date.getTime()) ? '' : date.toLocaleDateString()} · {transaction.type}
-                                </Typography>
-                              </Box>
-                              <Typography variant="body2" sx={{ flexShrink: 0 }}>
-                                {formatCurrency(Number(transaction.amount || 0), transaction.currency || account?.currency || 'ETB')}
-                              </Typography>
-                            </Stack>
-                          );
-                        })}
-                      </Stack>
-                    )}
-                    {account && <Button size="small" onClick={() => navigate('/transactions', {
-                      state: { accountId: account.account_id },
-                    })} sx={{ mt: 1, textTransform: 'none' }}>View all account activity</Button>}
-                  </AccordionDetails>
-                </Accordion>
+                          return <Stack key={transaction.transaction_id} direction="row" justifyContent="space-between" spacing={1}>
+                            <Box sx={{ minWidth: 0 }}>
+                              <Typography variant="body2" noWrap>{transaction.description || categoriesById.get(transaction.category_id)?.name || transaction.type}</Typography>
+                              <Typography variant="caption" color="text.secondary">{Number.isNaN(date.getTime()) ? '' : date.toLocaleDateString()} · {transaction.type}</Typography>
+                            </Box>
+                            <Typography variant="body2" sx={{ flexShrink: 0 }}>{formatCurrency(Number(transaction.amount || 0), transaction.currency || account?.currency || 'ETB')}</Typography>
+                          </Stack>;
+                        })}</Stack>}
+                      {account && <Button size="small" onClick={() => navigate('/transactions', {
+                        state: { accountId: account.account_id },
+                      })} sx={{ mt: 0.5, textTransform: 'none' }}>View all activity</Button>}
+                  </Box>
+                </Collapse>
               </CardContent>
             </Card>
           );
         })}
       </Stack>
+      <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 1, mt: 1.5 }}>
+        <Typography variant="caption" color="text.secondary">
+          {lastCheck?.checkedAt ? `Saved ${receivedLabel(timestampMillis(lastCheck.checkedAt))}` : 'Enter all balances to save'}
+        </Typography>
+        <Button onClick={saveCurrentCheck} disabled={!canSaveCheck || isSaving} variant="contained"
+          size="small" sx={{ textTransform: 'none' }}>Save check</Button>
+      </Box>
 
       <Dialog open={Boolean(pendingAdjustment)} onClose={() => !isSaving && setPendingAdjustment(null)} maxWidth="xs" fullWidth>
         <DialogTitle>Record balance adjustment?</DialogTitle>
