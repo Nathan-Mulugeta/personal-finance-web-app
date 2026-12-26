@@ -18,6 +18,7 @@ import {
   Typography,
   Tooltip,
   Collapse,
+  LinearProgress,
 } from '@mui/material';
 import AddIcon from '@mui/icons-material/Add';
 import AccountBalanceWalletIcon from '@mui/icons-material/AccountBalanceWallet';
@@ -31,16 +32,12 @@ import EmptyState from '../components/common/EmptyState';
 import PageSkeleton from '../components/common/PageSkeleton';
 import ErrorMessage from '../components/common/ErrorMessage';
 import BudgetDialog from '../components/common/BudgetDialog';
-import SummaryTiles from '../components/common/SummaryTiles';
 import PageHeader from '../components/common/PageHeader';
 import HeaderActionButton from '../components/common/HeaderActionButton';
 import { budgetAppliesToMonth } from '../utils/budgetMatching';
 import { getStatusChipSx } from '../utils/chipStyles';
 import { usePageRefresh } from '../hooks/usePageRefresh';
-import {
-  formatCurrency,
-  convertAmountWithExchangeRates,
-} from '../utils/currencyConversion';
+import { formatCurrency } from '../utils/currencyConversion';
 import {
   format,
   startOfMonth,
@@ -54,8 +51,6 @@ function Budgets() {
   const { budgets, loading, error } = useSelector((state) => state.budgets);
   const { categories } = useSelector((state) => state.categories);
   const { allTransactions } = useSelector((state) => state.transactions);
-  const { settings } = useSelector((state) => state.settings);
-  const { exchangeRates } = useSelector((state) => state.exchangeRates);
 
   // Memoized O(1) lookup functions from selectors
   const categoryMap = useSelector(selectCategoryMap);
@@ -71,7 +66,7 @@ function Budgets() {
     currency: '',
     status: 'Active',
   });
-  const [expandedParents, setExpandedParents] = useState(new Set());
+  const [collapsedParents, setCollapsedParents] = useState(new Set());
 
   // Refresh data on navigation
   usePageRefresh({
@@ -83,7 +78,7 @@ function Budgets() {
 
   // Calculate actual amount for a budget (works for both income and expense)
   // Optional forMonth parameter to calculate for a specific month (used for stats)
-  const calculateActualAmount = (budget, forMonth = null) => {
+  const calculateActualAmount = useCallback((budget, forMonth = null) => {
     if (!allTransactions || allTransactions.length === 0) return 0;
 
     // Get category to determine if it's income or expense
@@ -187,7 +182,7 @@ function Budgets() {
       (sum, txn) => sum + Math.abs(txn.amount || 0),
       0
     );
-  };
+  }, [allTransactions, categoryMap]);
 
   // Filter budgets client-side
   const filteredBudgets = useMemo(() => {
@@ -220,80 +215,35 @@ function Budgets() {
     return filtered;
   }, [budgets, selectedMonth, filters]);
 
-  // Calculate budget statistics for both income and expense budgets
-  const budgetStats = useMemo(() => {
-    const baseCurrency =
-      settings.find((s) => s.setting_key === 'BaseCurrency')?.setting_value ||
-      'USD';
-
-    // Find secondary currency (first currency in budgets that's different from base)
-    const currencies = new Set(
-      filteredBudgets.map((b) => b.currency).filter(Boolean)
-    );
-    const secondaryCurrency =
-      Array.from(currencies).find((c) => c !== baseCurrency) || null;
-
-    const stats = {
-      expense: {
-        totalBudget: 0,
-        totalActual: 0,
-        totalRemaining: 0,
-      },
-      income: {
-        totalBudget: 0,
-        totalActual: 0,
-        totalRemaining: 0,
-      },
-      baseCurrency,
-      secondaryCurrency,
-    };
-
-    filteredBudgets.forEach((budget) => {
-      const category = categoryMap.get(budget.category_id);
-      const isIncome = category?.type === 'Income';
-      const targetStats = isIncome ? stats.income : stats.expense;
-
-      // Pass selectedMonth to get actual amount for the selected month (important for recurring budgets)
-      const actualAmount = calculateActualAmount(budget, selectedMonth);
-      const budgetAmount = parseFloat(budget.amount || 0);
-      const remaining = budgetAmount - actualAmount;
-      const budgetCurrency = budget.currency || 'USD';
-
-      // Convert amounts to base currency
-      const convertedBudgetAmount = convertAmountWithExchangeRates(
-        budgetAmount,
-        budgetCurrency,
-        baseCurrency,
-        exchangeRates
-      );
-      const convertedActualAmount = convertAmountWithExchangeRates(
-        actualAmount,
-        budgetCurrency,
-        baseCurrency,
-        exchangeRates
-      );
-      const convertedRemaining =
-        convertedBudgetAmount !== null && convertedActualAmount !== null
-          ? convertedBudgetAmount - convertedActualAmount
-          : remaining;
-
-      // Use converted amounts if available, otherwise use original
-      targetStats.totalBudget +=
-        convertedBudgetAmount !== null ? convertedBudgetAmount : budgetAmount;
-      targetStats.totalActual +=
-        convertedActualAmount !== null ? convertedActualAmount : actualAmount;
-      targetStats.totalRemaining += convertedRemaining;
+  const budgetSummary = useMemo(() => {
+    const byCurrency = new Map();
+    const plans = new Map();
+    filteredBudgets.filter((budget) => budget.status === 'Active').forEach((budget) => {
+      const currency = budget.currency || 'USD';
+      const income = categoryMap.get(budget.category_id)?.type === 'Income';
+      const actual = calculateActualAmount(budget, selectedMonth);
+      const planned = Number(budget.amount) || 0;
+      const totals = byCurrency.get(currency) || { income: 0, expense: 0, remaining: 0 };
+      const key = `${budget.category_id}:${currency}`;
+      const plan = plans.get(key) || { planned: 0, actual, income, currency };
+      plan.planned += planned;
+      plans.set(key, plan);
+      byCurrency.set(currency, totals);
     });
-
-    return stats;
-  }, [
-    filteredBudgets,
-    allTransactions,
-    settings,
-    exchangeRates,
-    categoryMap,
-    selectedMonth,
-  ]);
+    plans.forEach((plan) => {
+      const totals = byCurrency.get(plan.currency);
+      if (plan.income) totals.income += plan.actual;
+      else {
+        totals.expense += plan.actual;
+        totals.remaining += plan.planned - plan.actual;
+      }
+    });
+    const expensePlans = [...plans.values()].filter((plan) => !plan.income);
+    const over = expensePlans.filter((plan) => plan.actual > plan.planned).length;
+    const near = expensePlans.filter((plan) =>
+      plan.planned > 0 && plan.actual >= plan.planned * 0.8 && plan.actual <= plan.planned).length;
+    return { currencies: [...byCurrency.entries()], over, near };
+  }, [filteredBudgets, calculateActualAmount, categoryMap, selectedMonth]);
 
   const handleOpenDialog = (budget = null) => {
     setEditingBudget(budget);
@@ -336,10 +286,6 @@ function Budgets() {
 
   // Organize budgets by category hierarchy
   const organizeBudgetsByCategory = useMemo(() => {
-    const baseCurrency =
-      settings.find((s) => s.setting_key === 'BaseCurrency')?.setting_value ||
-      'USD';
-
     return (budgetsToOrganize) => {
       const grouped = {};
 
@@ -357,14 +303,12 @@ function Budgets() {
             grouped[parentId] = {
               parent: parentCategory,
               subcategories: {},
-              totalAmount: 0,
             };
           } else {
             // Root category - group by itself (parent is the category itself)
             grouped[parentId] = {
               parent: category,
               subcategories: {},
-              totalAmount: 0,
             };
           }
         }
@@ -375,31 +319,15 @@ function Budgets() {
           grouped[parentId].subcategories[subcategoryId] = {
             category: category,
             budgets: [],
-            totalAmount: 0,
           };
         }
 
-        const budgetAmount = parseFloat(budget.amount || 0);
-        const budgetCurrency = budget.currency || 'USD';
-
-        // Convert to base currency for consistent totals
-        const convertedAmount =
-          convertAmountWithExchangeRates(
-            budgetAmount,
-            budgetCurrency,
-            baseCurrency,
-            exchangeRates
-          ) ?? budgetAmount;
-
         grouped[parentId].subcategories[subcategoryId].budgets.push(budget);
-        grouped[parentId].subcategories[subcategoryId].totalAmount +=
-          convertedAmount;
-        grouped[parentId].totalAmount += convertedAmount;
       });
 
       return grouped;
     };
-  }, [categoryMap, settings, exchangeRates]);
+  }, [categoryMap]);
 
   // Separate budgets by category type (Income/Expense), then by recurring type
 
@@ -422,7 +350,7 @@ function Budgets() {
 
   // Toggle parent category expansion
   const toggleParentExpansion = (parentId) => {
-    setExpandedParents((prev) => {
+    setCollapsedParents((prev) => {
       const newSet = new Set(prev);
       if (newSet.has(parentId)) {
         newSet.delete(parentId);
@@ -461,32 +389,6 @@ function Budgets() {
               minWidth: 0,
             }}
           >
-            <IconButton
-              onClick={handlePreviousMonth}
-              size="small"
-              aria-label="Previous month"
-              sx={{ p: 0.25, color: 'text.secondary' }}
-            >
-              <ChevronLeftIcon sx={{ fontSize: 20 }} />
-            </IconButton>
-            <TextField
-              size="small"
-              type="month"
-              value={selectedMonth}
-              onChange={(e) => setSelectedMonth(e.target.value)}
-              sx={{
-                width: { xs: 130, sm: 150 },
-                '& .MuiInputBase-input': { py: 0.5, fontSize: '0.8125rem' },
-              }}
-            />
-            <IconButton
-              onClick={handleNextMonth}
-              size="small"
-              aria-label="Next month"
-              sx={{ p: 0.25, color: 'text.secondary' }}
-            >
-              <ChevronRightIcon sx={{ fontSize: 20 }} />
-            </IconButton>
             <HeaderActionButton
               variant="secondary"
               label="Filters"
@@ -504,59 +406,41 @@ function Budgets() {
         }
       />
 
+      <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 1, mb: 1.5 }}>
+        <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.5 }}>
+          <IconButton onClick={handlePreviousMonth} aria-label="Previous month" size="small"><ChevronLeftIcon /></IconButton>
+          <TextField size="small" type="month" value={selectedMonth}
+            inputProps={{ 'aria-label': 'Budget month' }}
+            onChange={(e) => { if (e.target.value) setSelectedMonth(e.target.value); }}
+            sx={{ width: 145, '& .MuiInputBase-input': { py: 0.75, fontSize: '0.875rem' } }} />
+          <IconButton onClick={handleNextMonth} aria-label="Next month" size="small"><ChevronRightIcon /></IconButton>
+        </Box>
+        {selectedMonth !== format(new Date(), 'yyyy-MM') && <Button size="small"
+          onClick={() => setSelectedMonth(format(new Date(), 'yyyy-MM'))} sx={{ textTransform: 'none' }}>This month</Button>}
+      </Box>
       {error && <ErrorMessage error={error} />}
 
-      {/* Overview tiles — compact at-a-glance summary */}
-      {filteredBudgets.length > 0 && (
-        <Box sx={{ mb: { xs: 2, sm: 3 } }}>
-          <SummaryTiles
-            align="center"
-            tiles={[
-              {
-                label: 'Income',
-                value: formatCurrency(
-                  budgetStats.income.totalActual,
-                  budgetStats.baseCurrency
-                ),
-                valueColor: 'google.green',
-                sub: `of ${formatCurrency(
-                  budgetStats.income.totalBudget,
-                  budgetStats.baseCurrency
-                )}`,
-              },
-              {
-                label: 'Expenses',
-                value: formatCurrency(
-                  budgetStats.expense.totalActual,
-                  budgetStats.baseCurrency
-                ),
-                valueColor: 'google.red',
-                sub: `of ${formatCurrency(
-                  budgetStats.expense.totalBudget,
-                  budgetStats.baseCurrency
-                )}`,
-              },
-              {
-                label: 'Net',
-                value: formatCurrency(
-                  budgetStats.income.totalActual -
-                    budgetStats.expense.totalActual,
-                  budgetStats.baseCurrency
-                ),
-                valueColor:
-                  budgetStats.income.totalActual -
-                    budgetStats.expense.totalActual >=
-                  0
-                    ? 'google.green'
-                    : 'google.red',
-                sub: `of ${formatCurrency(
-                  budgetStats.income.totalBudget -
-                    budgetStats.expense.totalBudget,
-                  budgetStats.baseCurrency
-                )}`,
-              },
-            ]}
-          />
+      {budgetSummary.currencies.length > 0 && (
+        <Box sx={{ mb: 2, p: { xs: 1.5, sm: 2 }, border: '1px solid', borderColor: 'divider',
+          borderRadius: 3, bgcolor: 'background.paper' }}>
+          <Typography variant="body2" color="text.secondary" sx={{ mb: 1 }}>Monthly overview</Typography>
+          {budgetSummary.currencies.map(([currency, totals]) => (
+            <Box key={currency} sx={{ display: 'grid', gridTemplateColumns: 'repeat(3, minmax(0, 1fr))', gap: 1, mb: 1 }}>
+              {[['Income', totals.income, 'success.main'], ['Spent', totals.expense, 'text.primary'],
+                ['Left to spend', totals.remaining, totals.remaining < 0 ? 'error.main' : 'success.main']]
+                .map(([label, amount, color]) => <Box key={label} sx={{ minWidth: 0 }}>
+                  <Typography variant="caption" color="text.secondary">{label}</Typography>
+                  <Typography sx={{ fontWeight: 700, fontSize: { xs: '0.9rem', sm: '1.2rem' },
+                    color, overflowWrap: 'anywhere' }}>{formatCurrency(amount, currency)}</Typography>
+                </Box>)}
+            </Box>
+          ))}
+          {(budgetSummary.over > 0 || budgetSummary.near > 0) && (
+            <Box sx={{ display: 'flex', gap: 0.75, flexWrap: 'wrap' }}>
+              {budgetSummary.over > 0 && <Chip size="small" color="error" variant="outlined" label={`${budgetSummary.over} over budget`} />}
+              {budgetSummary.near > 0 && <Chip size="small" color="warning" variant="outlined" label={`${budgetSummary.near} near limit`} />}
+            </Box>
+          )}
         </Box>
       )}
 
@@ -661,10 +545,6 @@ function Budgets() {
         />
       ) : (
         (() => {
-          const baseCurrency =
-            settings.find((s) => s.setting_key === 'BaseCurrency')
-              ?.setting_value || 'USD';
-
           const pressableSx = {
             cursor: 'pointer',
             WebkitTapHighlightColor: 'transparent',
@@ -702,7 +582,16 @@ function Budgets() {
             return (
               <Box
                 key={budget.budget_id}
+                role="button"
+                tabIndex={0}
+                aria-label={`Edit ${getCategoryName(budget.category_id)} budget`}
                 onClick={() => handleRowClick(budget)}
+                onKeyDown={(event) => {
+                  if (event.key === 'Enter' || event.key === ' ') {
+                    event.preventDefault();
+                    handleRowClick(budget);
+                  }
+                }}
                 sx={{
                   py: 1.25,
                   // Reserve the parent's chevron column (~2.75) so a row's whole
@@ -794,6 +683,9 @@ function Budgets() {
                     {percentage.toFixed(0)}%
                   </Typography>
                 </Box>
+                <LinearProgress variant="determinate" value={Math.min(100, Math.max(0, percentage))}
+                  color={isIncome ? 'success' : percentage > 100 ? 'error' : percentage >= 80 ? 'warning' : 'primary'}
+                  sx={{ height: 6, borderRadius: 3, mt: 1 }} />
                 {budget.notes && (
                   <Typography
                     variant="caption"
@@ -824,11 +716,20 @@ function Budgets() {
             }
 
             const expandKey = `${typeKey}-${parentId}`;
-            const isExpanded = expandedParents.has(expandKey);
+            const isExpanded = !collapsedParents.has(expandKey);
             return (
               <Fragment key={expandKey}>
                 <Box
+                  role="button"
+                  tabIndex={0}
+                  aria-expanded={isExpanded}
                   onClick={() => toggleParentExpansion(expandKey)}
+                  onKeyDown={(event) => {
+                    if (event.key === 'Enter' || event.key === ' ') {
+                      event.preventDefault();
+                      toggleParentExpansion(expandKey);
+                    }
+                  }}
                   sx={{
                     py: 1,
                     display: 'flex',
@@ -858,7 +759,7 @@ function Budgets() {
                     variant="caption"
                     sx={{ fontSize: '0.6875rem', color: 'text.secondary', flexShrink: 0 }}
                   >
-                    {formatCurrency(group.totalAmount, baseCurrency)}
+                    {`${Object.keys(group.subcategories).length} categories`}
                   </Typography>
                 </Box>
                 <Collapse in={isExpanded}>
@@ -896,8 +797,8 @@ function Budgets() {
 
           return (
             <Box>
-              {renderTypeSection('income', 'Income')}
               {renderTypeSection('expense', 'Expenses')}
+              {renderTypeSection('income', 'Income')}
             </Box>
           );
         })()
