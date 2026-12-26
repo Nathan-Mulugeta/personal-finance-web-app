@@ -1,4 +1,5 @@
 import { useEffect, useState, useMemo, useCallback, memo, Fragment } from 'react';
+import { useLocation } from 'react-router-dom';
 import { useDispatch, useSelector } from 'react-redux';
 import {
   selectAccountNameGetter,
@@ -495,6 +496,8 @@ const startsDay = (items, index) => index === 0 || dayKey(items[index]) !== dayK
 
 function Transactions() {
   const dispatch = useDispatch();
+  const location = useLocation();
+  const initialAccountId = location.state?.accountId || '';
   const theme = useTheme();
   const isMobile = useMediaQuery(theme.breakpoints.down('sm'));
   // Matches the md breakpoint previously used for the CSS card/table switch
@@ -537,12 +540,12 @@ function Transactions() {
   const [filtersOpen, setFiltersOpen] = useState(false);
   const [selectedDate, setSelectedDate] = useState(new Date());
   const [filters, setFilters] = useState({
-    accountId: '',
+    accountId: initialAccountId,
     categoryId: '',
     type: '',
     status: '',
-    startDate: format(new Date(), 'yyyy-MM-dd'),
-    endDate: format(new Date(), 'yyyy-MM-dd'),
+    startDate: initialAccountId ? '' : format(new Date(), 'yyyy-MM-dd'),
+    endDate: initialAccountId ? '' : format(new Date(), 'yyyy-MM-dd'),
   });
   const [selectedItems, setSelectedItems] = useState(new Set());
   const [selectionMode, setSelectionMode] = useState(false);
@@ -824,6 +827,8 @@ function Transactions() {
     // Add transfers if enabled
     if (showTransfers && transfers && Array.isArray(transfers)) {
       transfers.forEach((transfer) => {
+        if (filters.accountId && transfer.transferOut?.account_id !== filters.accountId &&
+          transfer.transferIn?.account_id !== filters.accountId) return;
         const transferDate =
           transfer.date ||
           transfer.transferOut?.date ||
@@ -891,6 +896,7 @@ function Transactions() {
     showTransfers,
     filters.startDate,
     filters.endDate,
+    filters.accountId,
   ]);
 
   // Render the list in chunks so large filtered sets don't build
@@ -1086,8 +1092,10 @@ function Transactions() {
               px: { xs: 1, sm: 1.5 },
             }}
           >
-            {format(selectedDate, isMobile ? 'MMM dd' : 'MMM dd, yyyy')}
-            {isToday(selectedDate) && (isMobile ? '' : ' (Today)')}
+            {!filters.startDate && !filters.endDate ? 'All dates' : <>
+              {format(selectedDate, isMobile ? 'MMM dd' : 'MMM dd, yyyy')}
+              {isToday(selectedDate) && (isMobile ? '' : ' (Today)')}
+            </>}
           </Button>
           <IconButton
             onClick={handleNextDay}

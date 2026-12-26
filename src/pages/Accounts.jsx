@@ -1,4 +1,5 @@
 import { useState, useMemo, useCallback, Fragment } from 'react';
+import { useNavigate } from 'react-router-dom';
 import { useDispatch, useSelector } from 'react-redux';
 import { useForm } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
@@ -37,7 +38,11 @@ import TrendingUpIcon from '@mui/icons-material/TrendingUp';
 import PaymentsIcon from '@mui/icons-material/Payments';
 import KeyboardArrowUpIcon from '@mui/icons-material/KeyboardArrowUp';
 import KeyboardArrowDownIcon from '@mui/icons-material/KeyboardArrowDown';
-import SwipeToReorder from '../components/common/SwipeToReorder';
+import AddTransferDialog from '../components/common/AddTransferDialog';
+import SwapHorizIcon from '@mui/icons-material/SwapHoriz';
+import ReceiptLongIcon from '@mui/icons-material/ReceiptLong';
+import EditOutlinedIcon from '@mui/icons-material/EditOutlined';
+import ChevronRightIcon from '@mui/icons-material/ChevronRight';
 import {
   createAccount,
   updateAccount,
@@ -72,12 +77,15 @@ const ACCOUNT_TYPE_META = {
 
 function Accounts() {
   const dispatch = useDispatch();
+  const navigate = useNavigate();
   const theme = useTheme();
   const isMobile = useMediaQuery(theme.breakpoints.down('sm'));
   const { accounts, loading, error } = useSelector((state) => state.accounts);
   const { settings } = useSelector((state) => state.settings);
   const { exchangeRates } = useSelector((state) => state.exchangeRates);
   const [openDialog, setOpenDialog] = useState(false);
+  const [selectedAccountId, setSelectedAccountId] = useState(null);
+  const [transferFrom, setTransferFrom] = useState(null);
   const [editingAccount, setEditingAccount] = useState(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [actionError, setActionError] = useState(null);
@@ -119,13 +127,13 @@ function Accounts() {
           (er) => er.from_currency === from && er.to_currency === to
         )
       );
-      if (direct) return direct.rate;
+      if (Number(direct?.rate) > 0) return Number(direct.rate);
       const reverse = latest(
         (exchangeRates || []).filter(
           (er) => er.from_currency === to && er.to_currency === from
         )
       );
-      return reverse?.rate ? 1 / reverse.rate : null;
+      return Number(reverse?.rate) > 0 ? 1 / Number(reverse.rate) : null;
     },
     [exchangeRates, baseCurrency]
   );
@@ -147,7 +155,7 @@ function Accounts() {
         }
         const group = groups.get(account.currency);
         group.accounts.push(account);
-        group.total += account.current_balance ?? account.opening_balance ?? 0;
+        group.total += Number(account.current_balance ?? account.opening_balance ?? 0);
       });
     return Array.from(groups.values()).map((group) => {
       const rate = rateToBase(group.currency);
@@ -192,92 +200,11 @@ function Accounts() {
     },
   });
 
-  // Calculate summary data from cached data
-  // Balance is now stored directly in account.current_balance (updated by database triggers)
-  const summaryData = useMemo(() => {
-    if (accounts.length === 0) {
-      return null;
-    }
-
-    // Calculate currency totals directly from accounts
-    const currencyTotals = {};
-    accounts.forEach((account) => {
-      const currency = account.currency;
-      if (!currencyTotals[currency]) {
-        currencyTotals[currency] = 0;
-      }
-      currencyTotals[currency] += account.current_balance || 0;
-    });
-
-    const baseCurrency =
-      settings.find((s) => s.setting_key === 'BaseCurrency')?.setting_value ||
-      'USD';
-
-    // Create accounts array with conversions
-    const accountBalancesArray = accounts.map((account) => {
-      const currentBalance =
-        account.current_balance ?? account.opening_balance ?? 0;
-
-      let convertedBalance = null;
-      let exchangeRate = null;
-
-      if (account.currency === baseCurrency) {
-        convertedBalance = currentBalance;
-        exchangeRate = 1;
-      } else {
-        // Try to get latest exchange rate from cache (sorted by date)
-        const matchingRates =
-          exchangeRates?.filter(
-            (er) =>
-              er.from_currency === account.currency.toUpperCase() &&
-              er.to_currency === baseCurrency.toUpperCase()
-          ) || [];
-        const rate = matchingRates.sort(
-          (a, b) => new Date(b.date) - new Date(a.date)
-        )[0];
-
-        if (rate) {
-          convertedBalance = currentBalance * rate.rate;
-          exchangeRate = rate.rate;
-        } else {
-          // Try reverse rate (sorted by date)
-          const reverseMatchingRates =
-            exchangeRates?.filter(
-              (er) =>
-                er.from_currency === baseCurrency.toUpperCase() &&
-                er.to_currency === account.currency.toUpperCase()
-            ) || [];
-          const reverseRate = reverseMatchingRates.sort(
-            (a, b) => new Date(b.date) - new Date(a.date)
-          )[0];
-
-          if (reverseRate) {
-            convertedBalance = currentBalance / reverseRate.rate;
-            exchangeRate = 1 / reverseRate.rate;
-          }
-        }
-      }
-
-      return {
-        ...account,
-        current_balance: currentBalance,
-        currency: account.currency,
-        convertedBalance,
-        exchangeRate,
-      };
-    });
-
-    // Calculate total balance in base currency
-    const totalBalance = accountBalancesArray.reduce((sum, acc) => {
-      return sum + (acc.convertedBalance ?? 0);
-    }, 0);
-
-    return {
-      totalBalance,
-      baseCurrency,
-      accounts: accountBalancesArray,
-    };
-  }, [accounts, settings, exchangeRates]);
+  const selectedAccount = sortedAccounts.find((account) => account.account_id === selectedAccountId);
+  const totalInBase = useMemo(() => {
+    if (!currencyGroups.length || currencyGroups.some((group) => group.baseTotal == null)) return null;
+    return currencyGroups.reduce((sum, group) => sum + group.baseTotal, 0);
+  }, [currencyGroups]);
 
   const handleOpenDialog = (account = null) => {
     if (account) {
@@ -413,58 +340,26 @@ function Accounts() {
         />
       </Box>
 
-      {/* Net-worth hero — the base-currency total across accounts, promoted from
-          a tiny caption. The per-currency originals below stay the source of
-          truth; this is the one deliberate aggregate conversion. */}
-      {summaryData && (
-        <Box sx={{ mb: { xs: 2, sm: 2.5 } }}>
-          <Typography
-            sx={{
-              fontSize: '0.6875rem',
-              fontWeight: 600,
-              letterSpacing: 0.6,
-              textTransform: 'uppercase',
-              color: 'text.secondary',
-            }}
-          >
-            Net worth
+      {currencyGroups.length > 0 && (
+        <Box sx={{ mb: 2.5, p: { xs: 2, sm: 2.5 }, border: '1px solid',
+          borderColor: 'divider', borderRadius: 3, bgcolor: 'background.paper' }}>
+          <Typography variant="body2" color="text.secondary">Active account balances</Typography>
+          {totalInBase != null ? (
+            <Typography sx={{ fontSize: { xs: '1.7rem', sm: '2.2rem' }, fontWeight: 700, lineHeight: 1.3,
+              color: totalInBase < 0 ? 'error.main' : 'text.primary' }}>
+              {currencyGroups.length > 1 ? '≈ ' : ''}{formatCurrency(totalInBase, baseCurrency)}
+            </Typography>
+          ) : currencyGroups.map((group) => (
+            <Typography key={group.currency} sx={{ fontWeight: 700, fontSize: '1.4rem' }}>
+              {formatCurrency(group.total, group.currency)}
+            </Typography>
+          ))}
+          <Typography variant="caption" color="text.secondary">
+            {currencyGroups.reduce((count, group) => count + group.accounts.length, 0)} active accounts
+            {currencyGroups.length > 1 && (totalInBase == null
+              ? ' · Exchange rate unavailable for some currencies'
+              : ` · Estimated in ${baseCurrency}`)}
           </Typography>
-          <Typography
-            sx={{
-              fontSize: { xs: '1.75rem', sm: '2rem' },
-              fontWeight: 600,
-              lineHeight: 1.15,
-              color:
-                (summaryData.totalBalance || 0) < 0
-                  ? 'google.red'
-                  : 'text.primary',
-            }}
-          >
-            {formatCurrency(
-              summaryData.totalBalance || 0,
-              summaryData.baseCurrency || baseCurrency
-            )}
-          </Typography>
-          {(() => {
-            const activeCount = currencyGroups.reduce(
-              (n, g) => n + g.accounts.length,
-              0
-            );
-            const currencyCount = currencyGroups.length;
-            return (
-              <Typography
-                variant="caption"
-                sx={{ fontSize: '0.75rem', color: 'text.secondary' }}
-              >
-                {activeCount} account{activeCount !== 1 ? 's' : ''}
-                {currencyCount > 1
-                  ? ` · ${currencyCount} currencies · in ${
-                      summaryData.baseCurrency || baseCurrency
-                    }`
-                  : ''}
-              </Typography>
-            );
-          })()}
         </Box>
       )}
 
@@ -521,7 +416,16 @@ function Accounts() {
             const rowContent = (
               <Box
                 key={account.account_id}
-                onClick={() => handleOpenDialog(account)}
+                role="button"
+                tabIndex={0}
+                aria-label={`View ${account.name} account details`}
+                onClick={() => setSelectedAccountId(account.account_id)}
+                onKeyDown={(event) => {
+                  if (event.target === event.currentTarget && (event.key === 'Enter' || event.key === ' ')) {
+                    event.preventDefault();
+                    setSelectedAccountId(account.account_id);
+                  }
+                }}
                 sx={[
                   {
                     py: 1,
@@ -652,24 +556,9 @@ function Accounts() {
                 >
                   {formatCurrency(currentBalance, account.currency)}
                 </Typography>
+                <ChevronRightIcon sx={{ color: 'text.disabled', fontSize: 19, flexShrink: 0 }} />
               </Box>
             );
-
-            // On mobile, wrap reorderable rows with swipe-to-reveal arrows
-            if (canReorder && isMobile) {
-              return (
-                <SwipeToReorder
-                  key={account.account_id}
-                  onMoveUp={() => handleSwapOrder(account, groupAccounts[index - 1])}
-                  onMoveDown={() => handleSwapOrder(account, groupAccounts[index + 1])}
-                  disableUp={index === 0 || isReordering}
-                  disableDown={index === groupAccounts.length - 1 || isReordering}
-                  disabled={isReordering}
-                >
-                  {rowContent}
-                </SwipeToReorder>
-              );
-            }
 
             return rowContent;
           };
@@ -798,6 +687,47 @@ function Accounts() {
           );
         })()
       )}
+
+      <Dialog open={!!selectedAccount} onClose={() => setSelectedAccountId(null)} maxWidth="xs" fullWidth
+        PaperProps={{ sx: { borderRadius: 3 } }}>
+        {selectedAccount && <>
+          <DialogTitle>{selectedAccount.name}</DialogTitle>
+          <DialogContent>
+            <Typography variant="body2" color="text.secondary">{selectedAccount.type} · {selectedAccount.status}</Typography>
+            <Typography sx={{ fontSize: '1.8rem', fontWeight: 700, my: 1,
+              color: Number(selectedAccount.current_balance ?? selectedAccount.opening_balance ?? 0) < 0 ? 'error.main' : 'text.primary' }}>
+              {formatCurrency(Number(selectedAccount.current_balance ?? selectedAccount.opening_balance ?? 0), selectedAccount.currency)}
+            </Typography>
+            <Box sx={{ display: 'flex', flexDirection: 'column', alignItems: 'stretch', gap: 1, mt: 2 }}>
+              <Button startIcon={<ReceiptLongIcon />} variant="outlined" onClick={() => {
+                navigate('/transactions', { state: { accountId: selectedAccount.account_id } });
+                setSelectedAccountId(null);
+              }}>View account activity</Button>
+              {selectedAccount.status === 'Active' && <Button startIcon={<SwapHorizIcon />} variant="outlined" onClick={() => {
+                setTransferFrom(selectedAccount.account_id);
+                setSelectedAccountId(null);
+              }}>Transfer from account</Button>}
+              <Button startIcon={<EditOutlinedIcon />} onClick={() => {
+                handleOpenDialog(selectedAccount);
+                setSelectedAccountId(null);
+              }}>Edit account</Button>
+              {selectedAccount.status === 'Active' && (() => {
+                const group = currencyGroups.find((entry) => entry.accounts.some((a) => a.account_id === selectedAccount.account_id));
+                const index = group?.accounts.findIndex((a) => a.account_id === selectedAccount.account_id) ?? -1;
+                return group && group.accounts.length > 1 && <Box sx={{ display: 'flex', gap: 1 }}>
+                  <Button size="small" startIcon={<KeyboardArrowUpIcon />} disabled={index <= 0 || isReordering}
+                    onClick={() => handleSwapOrder(selectedAccount, group.accounts[index - 1])}>Move up</Button>
+                  <Button size="small" startIcon={<KeyboardArrowDownIcon />} disabled={index >= group.accounts.length - 1 || isReordering}
+                    onClick={() => handleSwapOrder(selectedAccount, group.accounts[index + 1])}>Move down</Button>
+                </Box>;
+              })()}
+            </Box>
+          </DialogContent>
+          <DialogActions><Button onClick={() => setSelectedAccountId(null)}>Close</Button></DialogActions>
+        </>}
+      </Dialog>
+      <AddTransferDialog open={!!transferFrom} onClose={() => setTransferFrom(null)}
+        initialValues={transferFrom ? { fromAccountId: transferFrom } : null} />
 
       {/* Create/Edit Dialog */}
       <Dialog

@@ -18,19 +18,26 @@ import {
   TextField,
   Typography,
   Alert,
+  Accordion,
+  AccordionSummary,
+  AccordionDetails,
+  Stack,
+  Chip,
   Tooltip,
   useMediaQuery,
   useTheme,
 } from '@mui/material';
 import ChevronRightIcon from '@mui/icons-material/ChevronRight';
+import ExpandMoreIcon from '@mui/icons-material/ExpandMore';
 import { AI_PROVIDER_LINKS } from '../lib/api/aiParsing';
-import { updateSettings } from '../store/slices/settingsSlice';
+import { fetchSettings, updateSettings } from '../store/slices/settingsSlice';
+import { fetchAccounts } from '../store/slices/accountsSlice';
+import { fetchCategories } from '../store/slices/categoriesSlice';
 import PageSkeleton from '../components/common/PageSkeleton';
 import ErrorMessage from '../components/common/ErrorMessage';
 import CategoryAutocomplete from '../components/common/CategoryAutocomplete';
 import PageHeader from '../components/common/PageHeader';
 import { usePageRefresh } from '../hooks/usePageRefresh';
-import { persistor } from '../store';
 import RefreshIcon from '@mui/icons-material/Refresh';
 import SmsIntegrationPanel from '../components/native/SmsIntegrationPanel';
 import SmsCategorySuggestions from '../components/settings/SmsCategorySuggestions';
@@ -47,6 +54,9 @@ function Settings() {
   const { categories } = useSelector((state) => state.categories);
   const { accounts } = useSelector((state) => state.accounts);
   const [isRefreshing, setIsRefreshing] = useState(false);
+  const [smsExpanded, setSmsExpanded] = useState(false);
+  const [refreshMessage, setRefreshMessage] = useState(null);
+  const [toggleError, setToggleError] = useState('');
   // Per-setting focused editing
   const [editing, setEditing] = useState(null); // active setting config
   const [editValue, setEditValue] = useState('');
@@ -59,6 +69,7 @@ function Settings() {
     const merchantRequest = location.state?.smsMerchantRule;
     const transferRequest = location.state?.smsTransferRule;
     if (!merchantRequest && !transferRequest) return;
+    setSmsExpanded(true);
     if (merchantRequest) setMerchantRuleLaunch(merchantRequest);
     if (transferRequest) setTransferRuleLaunch(transferRequest);
     navigate(`${location.pathname}${location.search}`, { replace: true, state: null });
@@ -116,9 +127,13 @@ function Settings() {
 
   // Boolean toggle settings persist as 'true'/'false' strings; the store is the
   // single source, so the Switch reflects whatever the save resolves to.
-  const toggleSetting = (row) => {
-    const next = !row.checked;
-    dispatch(updateSettings({ [row.key]: next ? 'true' : 'false' }));
+  const toggleSetting = async (row) => {
+    setToggleError('');
+    try {
+      await dispatch(updateSettings({ [row.key]: row.checked ? 'false' : 'true' })).unwrap();
+    } catch (err) {
+      setToggleError(typeof err === 'string' ? err : 'Could not save the setting.');
+    }
   };
 
   // Get setting value helper
@@ -157,15 +172,17 @@ function Settings() {
 
   const handleManualRefresh = async () => {
     setIsRefreshing(true);
+    setRefreshMessage(null);
     try {
-      // Purge persisted storage using redux-persist
-      await persistor.purge();
-
-      // Reload the page to rehydrate with empty state and fetch fresh data
-      // This ensures all Redux state is reset properly
-      window.location.reload();
-    } catch (err) {
-      console.error('Error refreshing data:', err);
+      await Promise.all([
+        dispatch(fetchSettings({ forceFull: true })).unwrap(),
+        dispatch(fetchAccounts({ forceFull: true })).unwrap(),
+        dispatch(fetchCategories({ forceFull: true })).unwrap(),
+      ]);
+      setRefreshMessage({ severity: 'success', text: 'Settings, accounts and categories refreshed.' });
+    } catch {
+      setRefreshMessage({ severity: 'error', text: 'Could not refresh all settings data.' });
+    } finally {
       setIsRefreshing(false);
     }
   };
@@ -198,17 +215,8 @@ function Settings() {
           </Tooltip>
         }
       />
-      <SmsIntegrationPanel />
-      <SmsCategorySuggestions />
-      <SmsMerchantCategoryRules
-        launchRequest={merchantRuleLaunch}
-        onLaunchHandled={clearMerchantRuleLaunch}
-      />
-      <SmsTransferRules
-        launchRequest={transferRuleLaunch}
-        onLaunchHandled={clearTransferRuleLaunch}
-      />
-
+      {refreshMessage && <Alert severity={refreshMessage.severity} onClose={() => setRefreshMessage(null)} sx={{ mb: 2 }}>{refreshMessage.text}</Alert>}
+      {toggleError && <Alert severity="error" onClose={() => setToggleError('')} sx={{ mb: 2 }}>{toggleError}</Alert>}
       {error && <ErrorMessage error={error} />}
 
       {(() => {
@@ -232,11 +240,16 @@ function Settings() {
                 desc: 'Auto-selected when creating transactions',
                 value: getAccountName(getSettingValue('DefaultAccountID')),
               },
+            ],
+          },
+          {
+            label: 'AI & receipts',
+            rows: [
               {
                 key: 'AIAPIKey',
                 type: 'apikey',
-                label: 'AI API Key',
-                desc: 'For receipt scanning and natural-language entry',
+                label: 'AI API key',
+                desc: 'Used for receipt scanning and natural-language entry',
                 value: apiKey ? `••••${apiKey.slice(-4)}` : 'Not set',
               },
               {
@@ -332,7 +345,8 @@ function Settings() {
           !v || v === 'Not set' || v === 'None' || v === 'Not selected';
 
         return sections.map((section) => (
-          <Box key={section.label} sx={{ mb: 3 }}>
+          <Box key={section.label} sx={{ mb: 2.5, p: { xs: 1.5, sm: 2 }, border: '1px solid',
+            borderColor: 'divider', borderRadius: 3, bgcolor: 'background.paper' }}>
             <Typography
               sx={{
                 fontSize: '0.6875rem',
@@ -425,6 +439,26 @@ function Settings() {
           </Box>
         ));
       })()}
+
+      <Accordion expanded={smsExpanded} onChange={(_, expanded) => setSmsExpanded(expanded)}
+        sx={{ border: '1px solid', borderColor: 'divider', borderRadius: '12px !important', boxShadow: 'none',
+          '&:before': { display: 'none' }, mb: 2 }}>
+        <AccordionSummary expandIcon={<ExpandMoreIcon />}>
+          <Box>
+            <Stack direction="row" spacing={1} alignItems="center">
+              <Typography sx={{ fontWeight: 600 }}>Bank SMS & rules</Typography>
+              {(merchantRuleLaunch || transferRuleLaunch) && <Chip size="small" label="New rule" color="primary" />}
+            </Stack>
+            <Typography variant="caption" color="text.secondary">Permissions, suggestions, merchant and transfer rules</Typography>
+          </Box>
+        </AccordionSummary>
+        <AccordionDetails>
+          <SmsIntegrationPanel />
+          <SmsCategorySuggestions />
+          <SmsMerchantCategoryRules launchRequest={merchantRuleLaunch} onLaunchHandled={clearMerchantRuleLaunch} />
+          <SmsTransferRules launchRequest={transferRuleLaunch} onLaunchHandled={clearTransferRuleLaunch} />
+        </AccordionDetails>
+      </Accordion>
 
       {/* Focused single-setting editor */}
       <Dialog

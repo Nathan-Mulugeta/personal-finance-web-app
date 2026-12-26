@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useDispatch, useSelector } from 'react-redux';
+import { useNavigate } from 'react-router-dom';
 import {
   Alert,
   Accordion,
@@ -18,6 +19,7 @@ import {
   Stack,
   TextField,
   Typography,
+  LinearProgress,
 } from '@mui/material';
 import AccountBalanceIcon from '@mui/icons-material/AccountBalance';
 import CheckCircleOutlineIcon from '@mui/icons-material/CheckCircleOutline';
@@ -80,6 +82,7 @@ function receivedLabel(timestamp) {
 
 function Reconciliation() {
   const dispatch = useDispatch();
+  const navigate = useNavigate();
   const { accounts } = useSelector((state) => state.accounts);
   const { categories } = useSelector((state) => state.categories);
   const { latestBalances, lastCheck } = useSelector((state) => state.reconciliation);
@@ -244,6 +247,10 @@ function Reconciliation() {
     const state = getRowState(row);
     return Boolean(state.account) && state.observed != null;
   });
+  const checkStates = ACCOUNT_ROWS.map((row) => ({ ...row, ...getRowState(row) }));
+  const comparedCount = checkStates.filter((row) => row.difference != null).length;
+  const differences = checkStates.filter((row) => row.difference != null && Math.abs(row.difference) >= 0.01);
+  const matchedCount = comparedCount - differences.length;
 
   const saveCurrentCheck = async () => {
     if (!canSaveCheck) return;
@@ -329,10 +336,26 @@ function Reconciliation() {
 
   return (
     <Box>
-      <PageHeader
-        title="Reconcile balances"
-        actions={(
-          <Stack direction="row" spacing={1}>
+      <PageHeader title="Reconcile balances" />
+      <Box sx={{ mb: 2.5, p: { xs: 2, sm: 2.5 }, border: '1px solid', borderColor: 'divider',
+        borderRadius: 3, bgcolor: 'background.paper' }}>
+        <Stack direction="row" spacing={1} alignItems="center" sx={{ mb: 1 }}>
+          {differences.length || comparedCount < ACCOUNT_ROWS.length
+            ? <ReportProblemOutlinedIcon color="warning" /> : <CheckCircleOutlineIcon color="success" />}
+          <Typography variant="h6" sx={{ fontWeight: 600 }}>
+            {differences.length ? `${differences.length} account${differences.length === 1 ? '' : 's'} with differences`
+              : comparedCount === ACCOUNT_ROWS.length ? 'All balances match' : 'Check incomplete'}
+          </Typography>
+        </Stack>
+        <Typography variant="body2" color="text.secondary" sx={{ mb: 1.5 }}>
+          {matchedCount} of {ACCOUNT_ROWS.length} accounts match · {comparedCount} compared
+        </Typography>
+        <LinearProgress variant="determinate" value={matchedCount / ACCOUNT_ROWS.length * 100}
+          color={differences.length ? 'warning' : 'success'} sx={{ height: 6, borderRadius: 3, mb: 2 }} />
+        {lastCheck?.checkedAt && <Typography variant="caption" color="text.secondary" sx={{ display: 'block', mb: 1.5 }}>
+          Last saved check · {receivedLabel(timestampMillis(lastCheck.checkedAt))}
+        </Typography>}
+        <Stack direction="row" spacing={1} flexWrap="wrap" useFlexGap>
             <Button
               onClick={saveCurrentCheck}
               disabled={!canSaveCheck || isSaving}
@@ -347,12 +370,11 @@ function Reconciliation() {
             >
               Refresh
             </Button>
-          </Stack>
-        )}
-      />
+        </Stack>
+      </Box>
 
       <Typography color="text.secondary" sx={{ mb: 2.5 }}>
-        Compare each account with Finance, then save the check. Any difference will appear on Home and trigger one reminder each day around 10 PM until a later check balances it. SMS balances are the latest figures received on this phone; check their timestamps before recording an adjustment.
+        Compare the balance in Finance with your bank SMS or cash count. Review recent activity before recording an adjustment. Saved differences appear on Home and trigger a daily reminder around 10 PM.
       </Typography>
 
       {error && <Alert severity="error" sx={{ mb: 2 }}>{error}</Alert>}
@@ -390,7 +412,7 @@ function Reconciliation() {
 
           return (
             <Card key={row.name} variant="outlined">
-              <CardContent>
+              <CardContent sx={{ '&:last-child': { pb: 2 } }}>
                 <Stack
                   direction={{ xs: 'column', sm: 'row' }}
                   spacing={2}
@@ -409,8 +431,9 @@ function Reconciliation() {
                         />
                       )}
                     </Stack>
-                    <Typography variant="body2" color="text.secondary">
-                      Finance balance: {account ? formatCurrency(ledger, account.currency) : 'Account not found'}
+                    <Typography variant="caption" color="text.secondary">Finance balance</Typography>
+                    <Typography sx={{ fontWeight: 700, fontSize: '1.2rem' }}>
+                      {account ? formatCurrency(ledger, account.currency) : 'Account not found'}
                     </Typography>
                     {row.provider && snapshot?.receivedAt && (
                       <Stack direction="row" spacing={1} alignItems="center" sx={{ mt: 0.5 }}>
@@ -449,21 +472,29 @@ function Reconciliation() {
                     <Typography variant="caption" color="text.secondary">Difference</Typography>
                     <Typography
                       variant="h6"
-                      color={balanced ? 'success.main' : difference == null ? 'text.secondary' : difference > 0 ? 'success.main' : 'error.main'}
+                      color={balanced ? 'success.main' : difference == null ? 'text.secondary' : 'warning.main'}
                     >
                       {difference == null ? '—' : formatCurrency(difference, account?.currency || 'ETB')}
                     </Typography>
                   </Box>
 
-                  <Button
+                  {!balanced && difference != null && <Button
                     variant="outlined"
                     disabled={!account || difference == null || balanced || !adjustmentCategoryId || isSaving}
                     onClick={() => openAdjustment(row)}
                     sx={{ flexShrink: 0 }}
                   >
                     Review adjustment
-                  </Button>
+                  </Button>}
                 </Stack>
+                {row.provider && snapshot && editedRows.current.has(row.name) && (
+                  <Button size="small" onClick={() => {
+                    editedRows.current.delete(row.name);
+                    setObservedBalances((current) => ({ ...current, [row.name]: String(snapshot.balance) }));
+                  }} sx={{ textTransform: 'none', mt: 0.5 }}>
+                    Use latest SMS balance
+                  </Button>
+                )}
                 <Accordion
                   disableGutters
                   elevation={0}
@@ -508,6 +539,9 @@ function Reconciliation() {
                         })}
                       </Stack>
                     )}
+                    {account && <Button size="small" onClick={() => navigate('/transactions', {
+                      state: { accountId: account.account_id },
+                    })} sx={{ mt: 1, textTransform: 'none' }}>View all account activity</Button>}
                   </AccordionDetails>
                 </Accordion>
               </CardContent>
